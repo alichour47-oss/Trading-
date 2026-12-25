@@ -59,8 +59,14 @@ jobs:
       - name: Build MIKA APK
         run: |
           export ANDROIDSDK="$ANDROID_HOME"
-          set -o pipefail
-          buildozer android debug 2>&1 | tee build.log
+          # first pass only downloads buildozer's own SDK; then add a stable build-tools
+          SDK="$HOME/.buildozer/android/platform/android-sdk"
+          buildozer android debug > build.log 2>&1 || true
+          if ! ls bin/*.apk >/dev/null 2>&1; then
+            yes | "$SDK/tools/bin/sdkmanager" --sdk_root="$SDK" "platform-tools" "build-tools;35.0.0" "platforms;android-33" > /dev/null || true
+            set -o pipefail
+            buildozer android debug 2>&1 | tee build.log
+          fi
 
       - name: Show error
         if: failure()
