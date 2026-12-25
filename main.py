@@ -144,8 +144,8 @@ def prices():
     while True:
         for n, (url, code, _) in list(E.SYMBOLS.items()):
             try:
-                b = E.klines(url, code, "1d", limit=1)[-1]; quotes[n] = (b["close"], 100 * (b["close"] / b["open"] - 1))
-            except Exception: quotes[n] = None
+                b = E.klines(url, code, "1d", limit=1)[-1]; quotes[n] = (b["close"], 100 * (b["close"] / b["open"] - 1)); E.live["net_error"] = ""
+            except Exception as ex: quotes[n] = None; E.live["net_error"] = E.why(ex)
         time.sleep(15)
 
 class Mika(App):
@@ -158,8 +158,8 @@ class Mika(App):
         s.home, s.pos = card(17), card()
         tab("home", "الرئيسية", box(s.home, s.pos, Widget(size_hint_y=1), tall("افتح الشارت", lambda: s.go("trade"), ACC), tall("التحليل", lambda: s.go("analytics")), v=True))
         s.mk = {n: tall(n, lambda n=n: s.sym(n)) for n in E.SYMBOLS}
-        src = card(11); src.text = ar("المصدر: Binance (الذهب وناسداك عقود مشتقة)")
-        tab("markets", "الأسواق", scroll(*s.mk.values(), src))
+        s.src = card(11)
+        tab("markets", "الأسواق", scroll(*s.mk.values(), s.src))
         c = s.chart = Chart(); clip = Clip(); clip.add_widget(c)
         s.head = Label(font_name=FONT, font_size=sp(19), bold=True, size_hint_y=None, height=dp(34))
         tfs = box(*[btn(t, lambda t=t: s.tf(t)) for t in ("1m", "5m", "15m", "1h", "4h")], btn("EMA", lambda: (setattr(c, "ema", not c.ema), c.draw())), btn("+", lambda: c.zoom(.8)), btn("−", lambda: c.zoom(1.25)), h=34)
@@ -239,6 +239,8 @@ class Mika(App):
         s.cal.text = ar("أخبار اقتصادية قوية جاية\n" + ("\n".join(f"{e['date'][5:16]} {e['country']} {e['title']}" for e in E.live["calendar"] if e["impact"] == "High" and e["ts"] > time.time())[:500] or "ما في بيانات بعد"))
         for n, b in s.mk.items():
             q = quotes.get(n); b.text = ar(f"{n}    {E.fmt(q[0])}    {q[1]:+.2f}%" if q else f"{n}    غير متوفر"); b.color = (UP if q[1] >= 0 else DN) if q else (1, 1, 1, .5)
+        err = E.live.get("net_error")
+        s.src.text = ar("المصدر: Binance (الذهب وناسداك عقود مشتقة)" + (f"\nسبب الخطأ: {err}" if err else ""))
         c, d = s.chart, E.live.get("chart")
         c.sig = [g for g in openp if g["symbol"] == E.view["sym"]]
         if d and d[:2] == (E.view["sym"], E.view["tf"]) and not c.drag:

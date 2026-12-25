@@ -1,5 +1,5 @@
 # Mika_INVESTING للموبايل (Termux). التشغيل: python mika_gui.py
-import csv, json, queue, shutil, textwrap, os, subprocess, threading, time, urllib.request, urllib.parse, xml.etree.ElementTree as ET
+import csv, json, queue, shutil, ssl, textwrap, os, subprocess, threading, time, urllib.request, urllib.parse, xml.etree.ElementTree as ET
 from datetime import datetime, date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from zoneinfo import ZoneInfo
@@ -47,9 +47,34 @@ def save():
         except PermissionError:
             pass  # الملف مفتوح بالإكسل
 
+def ssl_context():  # شهادات certifi + شهادات أندرويد نفسه، والتحقق بيضل شغّال
+    ctx = ssl.create_default_context()
+    try:
+        import certifi
+        ctx.load_verify_locations(cafile=certifi.where())
+    except Exception as e:
+        print("certifi:", e)
+    end = "-----END CERTIFICATE-----"
+    dirs = ("/apex/com.android.conscrypt/cacerts", "/system/etc/security/cacerts")
+    d = next((x for x in dirs if os.path.isdir(x)), None)
+    for name in os.listdir(d) if d else ():
+        try:
+            with open(os.path.join(d, name), encoding="ascii", errors="ignore") as f:
+                pem = f.read()
+            ctx.load_verify_locations(cadata=pem[pem.index("-----BEGIN"):pem.index(end) + len(end)])
+        except (OSError, ValueError):
+            pass
+    return ctx
+
+SSL_CTX = ssl_context()
+
+def why(e):  # سبب الخطأ بالحرف
+    r = getattr(e, "reason", e)
+    return getattr(r, "verify_message", None) or str(r)
+
 def get(url):
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    with urllib.request.urlopen(req, timeout=15) as r:
+    with urllib.request.urlopen(req, timeout=15, context=SSL_CTX) as r:
         return r.read()
 
 def run(*cmd):

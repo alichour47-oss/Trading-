@@ -54,7 +54,7 @@ def ask(task, sym=None):
             i = (i0 + step) % len(ks)
             try:
                 req = E.urllib.request.Request(url, payload, {"Content-Type": "application/json", "x-goog-api-key": ks[i]})
-                with E.urllib.request.urlopen(req, timeout=60) as r:
+                with E.urllib.request.urlopen(req, timeout=60, context=E.SSL_CTX) as r:
                     a = json.load(r)["candidates"][0]["content"]["parts"][0]["text"].replace("*", "")
                 if i != c.get("gemini_key_i", 0):  # احفظ آخر مفتاح شغّال عشان المرة الجاية نبلش منه مباشرة
                     c["gemini_key_i"] = i
@@ -64,6 +64,6 @@ def ask(task, sym=None):
             except urllib.error.HTTPError as ex:
                 last_err = ex  # غالباً المفتاح خلص حصته أو مرفوض، جرب يلي بعده
             except urllib.error.URLError as ex:
-                return f"خطأ اتصال: {ex}"  # مشكلة شبكة عامة، تبديل المفتاح ما رح يفيد هون
+                return f"خطأ اتصال: {E.why(ex)}"  # مشكلة شبكة عامة، تبديل المفتاح ما رح يفيد هون
         return f"كل مفاتيح Gemini ({len(ks)}) وصلت حدها أو مرفوضة. آخر خطأ: {last_err}"
-    except Exception as ex: return f"خطأ بالتحليل: {ex}"
+    except Exception as ex: return f"خطأ بالتحليل: {E.why(ex)}"
