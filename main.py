@@ -203,7 +203,7 @@ class Mika(App):
         tab("more", "المزيد", scroll(tall("حمّل موسيقى الموبايل", s.music, ACC), s.songs, tall("وقّف الموسيقى", s.hush), s.cal, model_title, model_row, model_lbl, keys_title, keys_box, add_row, f["finnhub"], tall("حفظ المفاتيح", store), tall("طفّي كل شي واطلع", s.quit_all, DN)))
         root = FloatLayout(); main = box(sm, nav, v=True); main.padding = dp(8); root.add_widget(main)
         splash = paint(FloatLayout(), BG, 0)
-        mark = Image(source=os.path.join(E.HERE, "icon.png"), size_hint=(None, None), size=(dp(108), dp(108)), pos_hint={"center_x": .5, "center_y": .58}, opacity=0)
+        mark = Image(source=os.path.join(E.SRC, "icon.png"), size_hint=(None, None), size=(dp(108), dp(108)), pos_hint={"center_x": .5, "center_y": .58}, opacity=0)
         name = Label(text="MIKA Trade", font_name=FONT, font_size=sp(26), bold=True, color=ACC, size_hint=(None, None), size=(dp(220), dp(30)), pos_hint={"center_x": .5, "center_y": .42}, opacity=0)
         splash.add_widget(mark); splash.add_widget(name); root.add_widget(splash)
         a = (Animation(opacity=1, size=(dp(108), dp(108)), d=.5) + Animation(d=.5) + Animation(opacity=0, d=.35))

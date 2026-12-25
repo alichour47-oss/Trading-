@@ -36,7 +36,7 @@ def tail(p, n=5000):
     with open(p, encoding="utf-8-sig", errors="replace") as f: return f.read()[-n:]
 def report():
     c = ai.load(ai.CFG, {})
-    t = (f"# تقرير MIKA {time.strftime('%F %R')}\n## التطوير\n{STATUS}\n## الذكاء\nالنموذج: {c.get('model') or 'gemini-flash-latest'} | مفتاح Gemini: {'محطوط' if c.get('gemini') else 'ناقص'}\n"
+    t = (f"# تقرير MIKA {time.strftime('%F %R')}\n## التطوير\n{STATUS}\n## الذكاء\nالنموذج: {c.get('model') or 'gemini-3.8-flash'} | مفتاح Gemini: {'محطوط' if ai.configured() else 'ناقص'}\n"
          f"## الاستراتيجية\nMIN_SCORE={E.MIN_SCORE}\nPLANS={E.PLANS}\n## الأداء والأسباب\n{summary()}\n## الأخطاء\n{tail(ERR)}\n## آخر التحليلات\n{tail(ai.MEM)}\n## الصفقات\n{tail(E.CSV)}\n")
     for p in (os.path.join(E.HERE, "report.md"), "/storage/emulated/0/Download/mika_report.md"):
         try:
