@@ -65,7 +65,7 @@ jobs:
       - name: Show error
         if: failure()
         run: |
-          MSG=$(tail -n 60 build.log | tail -c 3500 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+          MSG=$( { grep -iE 'error|fail|not found|no such|aidl|exception|denied' build.log | grep -v '|' | tail -n 20; echo ----; grep -vE '\||^ *$|^ *\[' build.log | tail -n 25; } | cut -c1-200 | tail -c 3800 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
           echo "::error title=Build log::$MSG"
 
       - name: Upload APK
