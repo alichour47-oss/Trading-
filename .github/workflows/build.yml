@@ -1,3 +1,4 @@
+
 name: Build MIKA APK
 
 on:
@@ -18,6 +19,12 @@ jobs:
       - name: Get source code
         uses: actions/checkout@v4
 
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
@@ -28,13 +35,21 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             git zip unzip \
-            openjdk-17-jdk \
             autoconf automake libtool \
             pkg-config cmake \
             build-essential \
             zlib1g-dev libncurses-dev \
             libffi-dev libssl-dev \
             libltdl-dev
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install Android packages
+        run: |
+          sdkmanager "platform-tools"
+          sdkmanager "platforms;android-35"
+          sdkmanager "build-tools;35.0.0"
 
       - name: Install Buildozer
         run: |
@@ -43,6 +58,7 @@ jobs:
 
       - name: Build MIKA APK
         run: |
+          export ANDROIDSDK="$ANDROID_HOME"
           buildozer android debug
 
       - name: Upload APK
