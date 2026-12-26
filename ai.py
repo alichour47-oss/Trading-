@@ -8,6 +8,10 @@ def keys(c=None):
     c = c if c is not None else load(CFG, {})
     return [k for k in (c.get("gemini_keys") or ([c["gemini"]] if c.get("gemini") else [])) if k]
 def configured(): return bool(keys())
+def save_cfg(data):  # كتابة كاملة أو ولا شي، حتى ما حدا يقرا ملف نصه مكتوب
+    tmp = f"{CFG}.{os.getpid()}.tmp"
+    with open(tmp, "w", encoding="utf-8") as h: json.dump(data, h)
+    os.replace(tmp, CFG)
 def http_why(ex):  # رسالة Gemini نفسها، مش بس الرقم
     try: return f"{ex.code} {json.load(ex)['error']['message'][:200]}"
     except Exception: return f"{ex.code} {ex.reason}"
@@ -25,12 +29,13 @@ def market(sym):
 def ask(task, sym=None):
     c = load(CFG, {})
     ks = keys(c)
-    if not ks: return "حط مفتاح Gemini واحد عالأقل من صفحة المزيد"
+    if not ks: return "ما في مفتاح Gemini محفوظ. روح على المزيد، لصق المفتاح بالخانة الأولى واكبس إضافة"
     try:
         sym = sym or next((s for s in E.SYMBOLS if s in task), "GOLD")
         news = [n["title"] for n in E.live["news"][:15]]
         if c.get("finnhub"):
-            news += [n["headline"] for n in json.loads(E.get("https://finnhub.io/api/v1/news?category=forex&token=" + c["finnhub"]))[:15]]
+            try: news += [n["headline"] for n in json.loads(E.get("https://finnhub.io/api/v1/news?category=forex&token=" + c["finnhub"]))[:15]]
+            except Exception as ex: news.append(f"تعذّر جلب أخبار finnhub: {E.why(ex)}")
         cal = [(e["country"], e["title"], e["date"]) for e in E.live["calendar"] if e["impact"] == "High" and 0 < e["ts"] - E.time.time() < 86400]
         old = [[s.get(k) for k in ("symbol", "side", "session", "status", "r", "mfe")] for s in load(E.DB, {}).get("signals", [])[-30:]]
         past = open(MEM, encoding="utf-8").read()[-2000:] if os.path.exists(MEM) else ""
@@ -60,8 +65,7 @@ def ask(task, sym=None):
                 with E.urllib.request.urlopen(req, timeout=60, context=E.SSL_CTX) as r:
                     a = json.load(r)["candidates"][0]["content"]["parts"][0]["text"].replace("*", "")
                 if i != c.get("gemini_key_i", 0):  # احفظ آخر مفتاح شغّال عشان المرة الجاية نبلش منه مباشرة
-                    c["gemini_key_i"] = i
-                    with open(CFG, "w", encoding="utf-8") as h: json.dump(c, h)
+                    save_cfg({**load(CFG, c), "gemini_key_i": i})
                 with open(MEM, "a", encoding="utf-8") as f: f.write(f"\n## {E.datetime.now():%F %R} {sym}\n{a}\n")
                 return a
             except urllib.error.HTTPError as ex:

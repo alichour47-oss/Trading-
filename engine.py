@@ -174,6 +174,32 @@ def setup(r, d):
                         gap=gap / base, body=max(C[i] - O[i] for i in range(s, n)) / base,
                         reject=(C[s] - L[s]) / ((H[s] - L[s]) or 1))
 
+def open_setup(r, d, t0):
+    """شمعة 9:30: كسر طرف أول شمعة 5 دقايق مع FVG، رجعة للفجوة، ثم ابتلاعية.
+    بترجع إشارة بس إذا الابتلاعية هي آخر شمعة مسكرة."""
+    O, H, L, C = flip(r, d)
+    T, n = r["time"], len(C)
+    box = [i for i in range(n) if t0 <= T[i] < t0 + 300]
+    if len(box) < 5:
+        return None
+    level = max(H[i] for i in box)
+    for b in range(max(box[-1] + 1, 15), n - 3):
+        a, c = b - 1, b + 1
+        atr = sum(H[i] - L[i] for i in range(b - 14, b)) / 14
+        # الكسر لازم يترك فجوة بين ذيول a و c، مش بس ذيل أو إغلاق
+        if not (O[b] <= level < C[b] and L[c] - H[a] >= 0.1 * atr > 0):
+            continue
+        for i in range(c + 1, n):
+            if C[i] < H[a] or L[i] <= L[a]:
+                break  # الفجوة انكسرت
+            j = i - 1
+            engulf = C[j] < O[j] and C[i] > O[i] and C[i] > H[j] and O[i] <= C[j] + 0.1 * atr
+            if j > c and engulf and min(L[i], L[j]) <= L[c]:  # الابتلاعية وقت الرجعة للفجوة
+                if i == n - 1:
+                    return dict(entry=C[i] * d, sl=L[a] * d, level=level * d, time=T[i])
+                break  # الدخول صار من قبل، ما منلحقه
+    return None
+
 def part_of(v, full, half):
     return 1 if v >= full else 0.5 if v >= half else 0
 
@@ -297,6 +323,40 @@ def closed(bars):
     c = [b for b in bars if b["end"] < time.time() + OFF[0]]
     return {k: [b[k] for b in c] for k in ("time", "open", "high", "low", "close")}
 
+def open_candle_scan(name, url, sym, cur):
+    """صفقة وحدة باليوم لكل سوق، من 9:35 لـ 11:00 نيويورك. الهدف 3 لواحد وبلا تأمين."""
+    now = time.time() + OFF[0]
+    t = datetime.fromtimestamp(now, NY)
+    t0 = int(t.replace(hour=9, minute=30, second=0, microsecond=0).timestamp())
+    if t.weekday() >= 5 or not t0 + 300 <= now < t0 + 5400:
+        return False
+    key = f"{name}:930:{t:%Y-%m-%d}"
+    if near(cur) or any(s["key"] == key or (s["symbol"] == name and s["status"] == "open") for s in db["signals"]):
+        return False
+    r = closed(candles(url, sym, "1m"))
+    if not r["time"] or now - r["time"][-1] > 180:  # ما منلحق إشارة قديمة
+        return False
+    found = next(((d, h) for d in (1, -1) for h in [open_setup(r, d, t0)] if h), None)
+    if not found:
+        return False
+    d, hit = found
+    entry, sl, level = (round(hit[x], 5) for x in ("entry", "sl", "level"))
+    risk = abs(entry - sl)
+    if not risk:
+        return False
+    f = lambda v: px_(name, v)
+    side = "شراء BUY" if d == 1 else "بيع SELL"
+    s = dict(key=key, when=datetime.now(TZ).strftime("%Y-%m-%d %H:%M"), symbol=name, d=d, side=side, grade="شمعة 9:30",
+             entry=entry, sl=sl, stop=sl, tp=round(entry + 3 * risk * d, 5), rr=3.0, be=0, part=0, step=0,
+             secured=False, peak=0, session="New York", status="open", r=0, mfe=0, mae=0, note="", taken=False,
+             created=int(now), last=hit["time"], ttl=0,
+             reason=f"شمعة 9:30: كسر {'القمة' if d == 1 else 'القاع'} عند {f(level)} مع FVG، رجعة للفجوة وشمعة ابتلاعية")
+    with lock:
+        db["signals"].append(s)
+    tg("\n".join([f"فرصة شمعة 9:30 | {name} {side}", f"دخول {f(entry)} | SL {f(sl)}",
+                   f"TP {f(s['tp'])} (3 لواحد)", "مخاطرة مقترحة 1%", s["reason"]]))
+    return True
+
 def scan_once():
     ses, errors = session(), []
     for name, (url, sym, cur) in SYMBOLS.items():
@@ -311,7 +371,7 @@ def scan_once():
                 bars = klines(url, sym, "1m", startTime=(s["last"] + 60) * 1000, limit=1000)
                 with lock:
                     track(s, cur, [b for b in bars if b["end"] < time.time() + OFF[0]])
-            if active or not ses or near(cur):
+            if open_candle_scan(name, url, sym, cur) or active or not ses or near(cur):
                 continue
             d = trend(h1)
             bars = closed(m5)
@@ -411,6 +471,8 @@ def feed():  # سعر الشارت كل ثانية
             bars = candles(url, sym, tf)
             live["chart"] = (n, tf, bars)
             live["prices"][n] = {"bid": bars[-1]["close"]}
+            extra = next((t for t in SECS if (sym, t) not in cache), None)
+            if extra: candles(url, sym, extra)
         except Exception as e:
             live["status"] = f"خطأ: {e}"
         time.sleep(1)

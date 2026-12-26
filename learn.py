@@ -21,7 +21,7 @@ def reason(s):
     m = s.get("mfe", 0)
     return "مشي لصالحك ورجع، التأمين تأخر" if m >= .6 else "راح عكسك دغري، اتجاه أو توقيت غلط" if m < .25 else "ما كمّل، الزخم ضعيف"
 def tune():
-    lost = [s for s in done() if s["status"] == "loss"][-20:]
+    lost = [s for s in done() if s["status"] == "loss" and s.get("be", 1)][-20:]
     early = len(lost) >= 10 and sum(s.get("mfe", 0) >= .6 for s in lost) >= .4 * len(lost)
     for k, p in E.PLANS.items(): p["be"] = min(BE0[k], .6) if early else BE0[k]
     return "صرت أمّن أبكر (0.6R) لأنه خسارات كتير مشيت لصالحك ورجعت" if early else "التأمين متل ما هو"
@@ -29,8 +29,8 @@ def summary():
     d = done(); out = [f"تعلّم من {len(d)} صفقة مسكرة", tune()]
     for k, r in groups(d).items():
         state = "بدها 10 صفقات لنحكم" if len(r) < 10 else "ماشي حالها، ما منلمسها" if sum(r[-20:]) >= 0 else "ضعيفة، بحذّرك منها"
-        out += [k, f"ربح {sum(x > 0 for x in r)} من {len(r)}، {state}"]
-    return "\n".join(out + ["أسباب آخر الخسارات:"] + [f"{s['when']} {s['symbol']}\n{reason(s)}" for s in d if s["status"] == "loss"][-10:])
+        out += ["", k, f"ربح {sum(x > 0 for x in r)} من {len(r)}، {state}"]
+    return "\n".join(out + ["", "أسباب آخر الخسارات:"] + [f"{s['when']} {s['symbol']}\n{reason(s)}" for s in d if s["status"] == "loss"][-10:])
 def tail(p, n=5000):
     if not os.path.exists(p): return "-"
     with open(p, encoding="utf-8-sig", errors="replace") as f: return f.read()[-n:]

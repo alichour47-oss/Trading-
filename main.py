@@ -1,4 +1,5 @@
 import os, json, glob, threading, time, textwrap, certifi
+from datetime import datetime
 os.environ["SSL_CERT_FILE"] = certifi.where()
 import engine as E, ai, learn, arabic_reshaper
 from bidi.algorithm import get_display
@@ -63,7 +64,7 @@ class Chart(Widget):
         with s.canvas:
             Color(*CARD); RoundedRectangle(pos=s.pos, size=s.size, radius=[dp(14)])
             if len(v) < 2: return write("Loading...", s.center_x, s.center_y)
-            lo, hi = min(b["low"] for b in v), max(b["high"] for b in v); pad = (hi - lo) * .08 or 1; lo, hi = lo - pad, hi + pad
+            lo, hi = min(b["low"] for b in v), max(b["high"] for b in v); mid, half = (hi + lo) / 2, max(hi - lo, (hi + lo) / 2 * .001) * .58; lo, hi = mid - half, mid + half  # سوق واقف ما يبين جبال
             t0, step, w, h = v[0]["time"], v[-1]["time"] - v[-2]["time"], s.width / (s.n + 9), s.height
             s.X = lambda t: s.x + (t - t0) / step * w
             s.Y = lambda p: s.y + (p - lo) / (hi - lo) * h
@@ -186,26 +187,30 @@ class Mika(App):
         model_title = card(11); model_title.text = ar("نوع نموذج الذكاء الاصطناعي (كل الخيارات هون ضمن الباقة المجانية)")
         gkeys = list(cf.get("gemini_keys") or ([cf["gemini"]] if cf.get("gemini") else []))
         keys_box, keys_title = stack(), card(11)
-        keys_title.text = ar("مفاتيح Gemini (إذا وحدة خلصت حصتها، بينتقل تلقائي للي بعدها)")
         def refresh_keys():
             keys_box.clear_widgets()
+            keys_title.text = ar(f"مفاتيح Gemini المحفوظة: {len(gkeys)}\n(إذا وحدة خلصت حصتها بينتقل للي بعدها)" if gkeys else "ما في ولا مفتاح Gemini محفوظ\nلصق المفتاح تحت واكبس إضافة")
             for idx, k in enumerate(gkeys):
                 row = card(11); row.text = ar(f"مفتاح {idx + 1}: ····{k[-4:] if len(k) >= 4 else k}")
                 rm = btn("حذف", (lambda i=idx: (gkeys.pop(i), refresh_keys(), store())), DN, size_hint_x=None, width=dp(64), size_hint_y=None, height=dp(44))
                 keys_box.add_widget(box(row, rm, h=44))
         def add_key():
             v = new_key_in.text.strip()
-            if v: gkeys.append(v); new_key_in.text = ""; refresh_keys(); store()
-        new_key_in = TextInput(hint_text=ar("مفتاح Gemini جديد"), font_name=FONT, multiline=False, password=True, size_hint_y=None, height=dp(46), background_normal="", background_active="", background_color=CARD, foreground_color=(1, 1, 1, 1))
+            if v:
+                if v not in gkeys: gkeys.append(v)
+                new_key_in.text = ""; refresh_keys(); store()
+        new_key_in = TextInput(hint_text=ar("مفتاح Gemini جديد"), font_name=FONT, padding=[dp(12), dp(13)], multiline=False, password=True, size_hint_y=None, height=dp(46), background_normal="", background_active="", background_color=CARD, foreground_color=(1, 1, 1, 1))
+        new_key_in.bind(focus=lambda w, on: None if on else add_key())  # كبس برّا الخانة = حفظ
         add_row = box(new_key_in, btn("إضافة", add_key, ACC, size_hint_x=None, width=dp(72), size_hint_y=None, height=dp(46)), h=46)
         refresh_keys()
-        f = {"finnhub": TextInput(text=cf.get("finnhub", ""), hint_text="finnhub", multiline=False, password=True, size_hint_y=None, height=dp(46), background_normal="", background_active="", background_color=CARD, foreground_color=(1, 1, 1, 1))}
+        f = {"finnhub": TextInput(text=cf.get("finnhub", ""), hint_text="finnhub", padding=[dp(12), dp(13)], multiline=False, password=True, size_hint_y=None, height=dp(46), background_normal="", background_active="", background_color=CARD, foreground_color=(1, 1, 1, 1))}
         def store():
             i = cf.get("gemini_key_i", 0)
             data = {**{k: v.text.strip() for k, v in f.items()}, "model": model_sel["v"], "gemini_keys": gkeys, "gemini_key_i": min(i, max(0, len(gkeys) - 1))}
-            with open(ai.CFG, "w") as h: json.dump(data, h)
+            ai.save_cfg(data)
+        fh_title = card(11); fh_title.text = ar("مفتاح finnhub (اختياري، مش مفتاح Gemini)")
         s.songs, s.cal = stack(), card(12)
-        tab("more", "المزيد", scroll(tall("حمّل موسيقى الموبايل", s.music, ACC), s.songs, tall("وقّف الموسيقى", s.hush), s.cal, model_title, model_row, model_lbl, keys_title, keys_box, add_row, f["finnhub"], tall("حفظ المفاتيح", store), tall("طفّي كل شي واطلع", s.quit_all, DN)))
+        tab("more", "المزيد", scroll(tall("حمّل موسيقى الموبايل", s.music, ACC), s.songs, tall("وقّف الموسيقى", s.hush), s.cal, model_title, model_row, model_lbl, keys_title, keys_box, add_row, fh_title, f["finnhub"], tall("حفظ المفاتيح", lambda: (add_key(), store())), tall("طفّي كل شي واطلع", s.quit_all, DN)))
         root = FloatLayout(); main = box(sm, nav, v=True); main.padding = dp(8); root.add_widget(main)
         splash = paint(FloatLayout(), BG, 0)
         mark = Image(source=os.path.join(E.SRC, "icon.png"), size_hint=(None, None), size=(dp(108), dp(108)), pos_hint={"center_x": .5, "center_y": .58}, opacity=0)
@@ -221,13 +226,25 @@ class Mika(App):
         Clock.schedule_once(s.tick, .3)
     def sym(s, n): E.view["sym"] = n; s.reset(); s.go("trade")
     def tf(s, t): E.view["tf"] = t; s.reset()
-    def reset(s): c = s.chart; c.off, c.sel, c.bars = 0, None, []; c.draw()
+    def reset(s):
+        c, sym, tf = s.chart, E.view["sym"], E.view["tf"]
+        c.off, c.sel, c.bars = 0, None, E.cache.get((E.SYMBOLS[sym][1], tf), [])  # يلي محمّل من قبل بيبين دغري
+        s.title_line(sym, c.bars); c.draw()
+    def title_line(s, sym, bars):
+        t = datetime.now(E.NY); w = t.weekday()
+        off = w == 5 or (w == 4 and t.hour >= 17) or (w == 6 and t.hour < 18)
+        s.head.text = f"{sym}  {E.fmt(bars[-1]['close']) if bars else '...'}  {ar('ويكند') if off else E.session() or ''}"
+    def chart_tick(s, *_):
+        c, d = s.chart, E.live.get("chart")
+        if d and d[:2] == (E.view["sym"], E.view["tf"]) and not c.drag and d[2] is not c.bars:
+            c.bars = d[2]; s.title_line(d[0], d[2]); c.draw()
     def on_start(s):
         if platform == "android":
             from android.permissions import request_permissions
             request_permissions(["android.permission.POST_NOTIFICATIONS"], lambda *_: s.service("start"))
         for fn in (E.feed, E.news_loop, prices): threading.Thread(target=fn, daemon=True).start()
         Clock.schedule_interval(s.tick, 2)
+        Clock.schedule_interval(s.chart_tick, .4)
     def tick(s, *_):
         sig = ai.load(E.DB, {}).get("signals", []); done = [g for g in sig if g.get("status") in ("win", "loss")]
         openp = [g for g in sig if g.get("status") in ("open", "pending")]
@@ -235,21 +252,24 @@ class Mika(App):
         for g in done: bal *= 1 + .01 * g.get("r", 0); curve.append(bal)
         def rate(l): return f"{sum(g['status'] == 'win' for g in l)}/{len(l)}"
         s.home.text = ar(f"حساب تجريبي (مخاطرة 1% للصفقة)\n$ {bal:,.2f}\nالربح والخسارة: {bal - 1000:+.2f} $\nصفقات رابحة: {rate(done)}")
+        start = datetime.now(E.NY).replace(hour=9, minute=35)
+        a, b = (x.astimezone(E.TZ).strftime("%H:%M") for x in (start, start.replace(hour=11, minute=0)))
+        s.home.text += "\n" + ar(f"استراتيجية شمعة 9:30 شغّالة\nبتدوّر من {a} لـ {b} (بيروت)")
         s.pos.text = ar("صفقات مفتوحة\n" + ("\n".join(f"{g['symbol']} {g['side']}\nدخول {E.fmt(g['entry'])}\nSL {E.fmt(g['stop'])} | TP {E.fmt(g['tp'])}" for g in openp) or "ما في صفقات مفتوحة"))
         s.curve.show(curve)
         s.journal.text = ar("\n\n".join(f"{g['when']} | {g['symbol']} {g['side']}\n{E.ST.get(g['status'], g['status'])} {g.get('r', 0):+}R {g.get('note', '')}" for g in sig[::-1][:30]) or "السجل فاضي")
         s.stats.text = ar(learn.summary())
         if os.path.exists(ai.MEM) and os.path.getmtime(ai.MEM) != s.mt:
             s.mt = os.path.getmtime(ai.MEM); s.out.text = ar("\n## ".join(learn.tail(ai.MEM, 6000).split("\n## ")[-3:]))
-        s.cal.text = ar("أخبار اقتصادية قوية جاية\n" + ("\n".join(f"{e['date'][5:16]} {e['country']} {e['title']}" for e in E.live["calendar"] if e["impact"] == "High" and e["ts"] > time.time())[:500] or "ما في بيانات بعد"))
+        soon = "\n".join(f"{e['date'][5:16]} {e['country']} {e['title']}" for e in E.live["calendar"] if e["impact"] == "High" and e["ts"] > time.time())
+        s.cal.text = ar("أخبار اقتصادية قوية جاية\n" + (soon[:500] or ("ما في أخبار قوية باقية هالأسبوع" if E.live["calendar"] else "لسا ما تحمّل التقويم")))
         for n, b in s.mk.items():
             q = quotes.get(n); b.text = ar(f"{n}    {E.fmt(q[0])}    {q[1]:+.2f}%" if q else f"{n}    غير متوفر"); b.color = (UP if q[1] >= 0 else DN) if q else (1, 1, 1, .5)
         err = E.live.get("net_error")
         s.src.text = ar("المصدر: Binance (الذهب وناسداك عقود مشتقة)" + (f"\nسبب الخطأ: {err}" if err else ""))
-        c, d = s.chart, E.live.get("chart")
+        c = s.chart
         c.sig = [g for g in openp if g["symbol"] == E.view["sym"]]
-        if d and d[:2] == (E.view["sym"], E.view["tf"]) and not c.drag:
-            c.bars = d[2]; s.head.text = f"{d[0]}  {E.fmt(d[2][-1]['close'])}  {E.session() or ''}"
+        s.chart_tick()
         if not c.drag: c.draw()
     def report(s):
         Clipboard.copy(learn.report()); s.go("analytics")
