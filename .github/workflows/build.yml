@@ -74,6 +74,21 @@ jobs:
           MSG=$( { grep -iE 'error|fail|not found|no such|aidl|exception|denied' build.log | grep -v '|' | tail -n 20; echo ----; grep -vE '\||^ *$|^ *\[' build.log | tail -n 25; } | cut -c1-200 | tail -c 3800 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
           echo "::error title=Build log::$MSG"
 
+      - name: Sign with the permanent key
+        env:
+          KEYSTORE_B64: ${{ secrets.MIKA_KEYSTORE }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::warning::MIKA_KEYSTORE is not set, so this APK cannot update over older builds"
+            exit 0
+          fi
+          printf '%s' "$KEYSTORE_B64" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/mika.p12"
+          APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          for apk in bin/*.apk; do
+            "$APKSIGNER" sign --ks "$RUNNER_TEMP/mika.p12" --ks-pass pass:mikatrade --ks-key-alias mika "$apk"
+            "$APKSIGNER" verify --print-certs "$apk" | grep SHA-256
+          done
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:

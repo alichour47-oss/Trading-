@@ -51,7 +51,7 @@ def write(t, x, y, color=(.6, .65, .8, 1)):
 class Clip(BoxLayout, StencilView): pass
 
 class Chart(Widget):
-    n, off, tool, sel, drag, ema = 70, 0, None, None, None, True
+    n, off, tool, sel, drag, ema, fresh = 70, 0, None, None, None, True, False
     def __init__(s):
         super().__init__(); s.bars, s.sig, s.shapes = [], [], ai.load(SH, {})
     def my(s): return s.shapes.setdefault(E.view["sym"], [])
@@ -104,7 +104,7 @@ class Chart(Widget):
         return min(x1, x2) <= x <= max(x1, x2) and min(y1, y2) <= y <= max(y1, y2)
     def on_touch_down(s, t):
         if not s.collide_point(*t.pos) or len(s.bars) < 2: return False
-        s.last = s.start = t.pos
+        s.last = s.start = t.pos; s.fresh = bool(s.tool)
         if s.tool:
             s.my().append([s.tool, s.T(t.x), s.P(t.y), s.T(t.x), s.P(t.y)]); s.sel, s.drag, s.tool = len(s.my()) - 1, 2, None
         else:
@@ -125,7 +125,7 @@ class Chart(Widget):
         s.draw(); return True
     def on_touch_up(s, t):
         if not s.drag: return False
-        if s.drag == 2 and abs(t.x - s.start[0]) + abs(t.y - s.start[1]) < dp(8):
+        if s.fresh and abs(t.x - s.start[0]) + abs(t.y - s.start[1]) < dp(8):
             s.my()[s.sel][3:] = [s.T(t.x + dp(110)), s.P(t.y + dp(70))]
         s.drag = None; s.keep(); return True
     def delete(s):
@@ -133,8 +133,12 @@ class Chart(Widget):
     def zoom(s, k): s.n = max(20, min(200, int(s.n * k))); s.draw()
 
 class Curve(Widget):
-    def show(s, v):
-        s.canvas.clear()
+    v = (1000.0,)
+    def __init__(s, **k):
+        super().__init__(**k); s.bind(pos=s.redraw, size=s.redraw)
+    def show(s, v): s.v = v; s.redraw()
+    def redraw(s, *_):
+        v = s.v; s.canvas.clear()
         with s.canvas:
             Color(*CARD); RoundedRectangle(pos=s.pos, size=s.size, radius=[dp(14)]); Color(*ACC)
             lo, d = min(v), (max(v) - min(v)) or 1
@@ -152,6 +156,7 @@ class Mika(App):
     title, snd, mt = "MIKA Trade", None, 0
     def build(s):
         Window.clearcolor = BG
+        Window.softinput_mode = "below_target"
         sm = s.sm = ScreenManager(transition=SlideTransition(duration=.25)); nav = box(h=50); s.nav = {}
         def tab(name, title, w):
             x = Screen(name=name); x.add_widget(w); sm.add_widget(x); s.nav[name] = btn(title, lambda: s.go(name), font_size=sp(11)); nav.add_widget(s.nav[name])
@@ -186,12 +191,12 @@ class Mika(App):
             keys_box.clear_widgets()
             for idx, k in enumerate(gkeys):
                 row = card(11); row.text = ar(f"مفتاح {idx + 1}: ····{k[-4:] if len(k) >= 4 else k}")
-                rm = btn("حذف", (lambda i=idx: (gkeys.pop(i), refresh_keys())), DN, size_hint_x=None, width=dp(64), size_hint_y=None, height=dp(44))
+                rm = btn("حذف", (lambda i=idx: (gkeys.pop(i), refresh_keys(), store())), DN, size_hint_x=None, width=dp(64), size_hint_y=None, height=dp(44))
                 keys_box.add_widget(box(row, rm, h=44))
         def add_key():
             v = new_key_in.text.strip()
-            if v: gkeys.append(v); new_key_in.text = ""; refresh_keys()
-        new_key_in = TextInput(hint_text="مفتاح Gemini جديد", multiline=False, password=True, size_hint_y=None, height=dp(46), background_normal="", background_active="", background_color=CARD, foreground_color=(1, 1, 1, 1))
+            if v: gkeys.append(v); new_key_in.text = ""; refresh_keys(); store()
+        new_key_in = TextInput(hint_text=ar("مفتاح Gemini جديد"), font_name=FONT, multiline=False, password=True, size_hint_y=None, height=dp(46), background_normal="", background_active="", background_color=CARD, foreground_color=(1, 1, 1, 1))
         add_row = box(new_key_in, btn("إضافة", add_key, ACC, size_hint_x=None, width=dp(72), size_hint_y=None, height=dp(46)), h=46)
         refresh_keys()
         f = {"finnhub": TextInput(text=cf.get("finnhub", ""), hint_text="finnhub", multiline=False, password=True, size_hint_y=None, height=dp(46), background_normal="", background_active="", background_color=CARD, foreground_color=(1, 1, 1, 1))}
@@ -230,9 +235,9 @@ class Mika(App):
         for g in done: bal *= 1 + .01 * g.get("r", 0); curve.append(bal)
         def rate(l): return f"{sum(g['status'] == 'win' for g in l)}/{len(l)}"
         s.home.text = ar(f"حساب تجريبي (مخاطرة 1% للصفقة)\n$ {bal:,.2f}\nالربح والخسارة: {bal - 1000:+.2f} $\nصفقات رابحة: {rate(done)}")
-        s.pos.text = ar("صفقات مفتوحة\n" + ("\n".join(f"{g['symbol']} {g['side']}: دخول {E.fmt(g['entry'])} | SL {E.fmt(g['stop'])} | TP {E.fmt(g['tp'])}" for g in openp) or "ما في صفقات مفتوحة"))
+        s.pos.text = ar("صفقات مفتوحة\n" + ("\n".join(f"{g['symbol']} {g['side']}\nدخول {E.fmt(g['entry'])}\nSL {E.fmt(g['stop'])} | TP {E.fmt(g['tp'])}" for g in openp) or "ما في صفقات مفتوحة"))
         s.curve.show(curve)
-        s.journal.text = ar("\n\n".join(f"{g['when']} | {g['symbol']} {g['side']}\n{g['status']} {g.get('r', 0):+}R {g.get('note', '')}" for g in sig[::-1][:30]) or "السجل فاضي")
+        s.journal.text = ar("\n\n".join(f"{g['when']} | {g['symbol']} {g['side']}\n{E.ST.get(g['status'], g['status'])} {g.get('r', 0):+}R {g.get('note', '')}" for g in sig[::-1][:30]) or "السجل فاضي")
         s.stats.text = ar(learn.summary())
         if os.path.exists(ai.MEM) and os.path.getmtime(ai.MEM) != s.mt:
             s.mt = os.path.getmtime(ai.MEM); s.out.text = ar("\n## ".join(learn.tail(ai.MEM, 6000).split("\n## ")[-3:]))

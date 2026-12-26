@@ -8,6 +8,9 @@ def keys(c=None):
     c = c if c is not None else load(CFG, {})
     return [k for k in (c.get("gemini_keys") or ([c["gemini"]] if c.get("gemini") else [])) if k]
 def configured(): return bool(keys())
+def http_why(ex):  # رسالة Gemini نفسها، مش بس الرقم
+    try: return f"{ex.code} {json.load(ex)['error']['message'][:200]}"
+    except Exception: return f"{ex.code} {ex.reason}"
 def market(sym):
     url, code, _ = E.SYMBOLS[sym]; out = {}
     for tf in ("5m", "15m", "1h"):
@@ -62,7 +65,8 @@ def ask(task, sym=None):
                 with open(MEM, "a", encoding="utf-8") as f: f.write(f"\n## {E.datetime.now():%F %R} {sym}\n{a}\n")
                 return a
             except urllib.error.HTTPError as ex:
-                last_err = ex  # غالباً المفتاح خلص حصته أو مرفوض، جرب يلي بعده
+                last_err = http_why(ex)
+                if ex.code not in (400, 401, 403, 429): return f"Gemini رفض الطلب: {last_err}"  # مش مشكلة مفتاح
             except urllib.error.URLError as ex:
                 return f"خطأ اتصال: {E.why(ex)}"  # مشكلة شبكة عامة، تبديل المفتاح ما رح يفيد هون
         return f"كل مفاتيح Gemini ({len(ks)}) وصلت حدها أو مرفوضة. آخر خطأ: {last_err}"
