@@ -4,7 +4,7 @@ BE0 = {k: p["be"] for k, p in E.PLANS.items()}
 STATUS = """v4. موجود: شارت ورسم، موسيقى، إشعارات، خدمة بالخلفية، تحليل Gemini، تنبيه أخبار، تعلّم من النتائج.
 ناقص: الإنكليزي، الوضع الفاتح، بحث الأسواق، مؤشرات أكتر، تنبيهات أسعار، حاسبة، NewsAPI، Alpha Vantage.
 لسا ما تجرّب على الموبايل: APK، اللمس، الإشعارات، الموسيقى، Gemini."""
-def signals(): return ai.load(E.DB, {}).get("signals", [])
+def signals(): return E.load_signals()
 def done(): return [s for s in signals() if s.get("status") in ("win", "loss")]
 def keys(s): return (f"{s['symbol']} {s.get('session')}", f"{s['symbol']} {s.get('grade')}")
 def groups(d):

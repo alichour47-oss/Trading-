@@ -41,7 +41,7 @@ def live():
     shown = set()
     while True:
         cur = set()
-        for s in [x for x in E.db["signals"] if x.get("status") == "open"]:
+        for s in [x for x in E.db["signals"] if x.get("status") == "open" and E.market_open()]:
             nid = abs(hash(s["key"])) % 100000 + 1000; cur.add(nid)
             try:
                 sym, d, e = s["symbol"], s["d"], s["entry"]; url, code, _ = E.SYMBOLS[sym]
@@ -60,8 +60,8 @@ def news():
             fresh = [x for x in titles if seen is not None and x not in seen and any(k in x.lower() for k in KEYS)]
             seen = (seen or set()) | set(titles)
             if fresh:
-                body = "\n".join(fresh[:3]); notify(body, "خبر مهم")
-                if ai.configured() and time.time() - last_ai > 3600:
+                body = "\n".join(fresh[:3])
+                if E.market_open() and ai.configured() and time.time() - last_ai > 3600:
                     last_ai = time.time()
                     opinion("خبر جديد، قيّم تأثيره (جيد أو سيئ ولمين) على الذهب وناسداك: " + body, "تحليل الخبر")
         time.sleep(600 if seen else 30)
@@ -70,7 +70,7 @@ def sessions():
     while True:
         try:
             now = E.session()
-            if now and now != last and ai.configured():
+            if now and now != last and E.market_open() and ai.configured():
                 for sym in E.SYMBOLS: notify(ai.ask(f"تحليل بداية جلسة {now} لـ {sym}", sym), f"{sym} · {now}")
                 last = now
         except Exception as ex: print(ex)
@@ -83,7 +83,6 @@ def keeper():
             if st != last and not st.startswith(("متصل", "عم")):
                 last = st
                 with open(learn.ERR, "a", encoding="utf-8") as f: f.write(f"{time.strftime('%F %R')} {st}\n")
-            if n % 10 == 0: learn.report()
         except Exception as ex: print(ex)
         n += 1; time.sleep(60)
 if __name__ == "__main__":

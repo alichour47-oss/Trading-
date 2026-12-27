@@ -26,11 +26,31 @@ alerts = queue.Queue()
 outbox = queue.Queue()
 lock = threading.RLock()
 db = {"signals": [], "days": {}, "goal": {"month": 0, "big": 0}, "scale": {}, "draw": {}}
-if not os.path.exists(DB) and os.path.exists(os.path.join(SRC, "seed.json")):
-    shutil.copy(os.path.join(SRC, "seed.json"), DB)
+OFF = [0]  # فرق ساعة التلفون عن ساعة السيرفر
+TZ, NY = ZoneInfo("Asia/Beirut"), ZoneInfo("America/New_York")
+HOLIDAYS = ("12-25", "01-01")
+def market_open(ts=None):
+    """مسكر من الجمعة 17:00 للأحد 18:00 (نيويورك)، واستراحة يومية 17:00-18:00، والميلاد ورأس السنة."""
+    t = datetime.fromtimestamp(time.time() + OFF[0] if ts is None else ts, NY)
+    d, h = t.weekday(), t.hour
+    if f"{t:%m-%d}" in HOLIDAYS or d == 5 or (d == 4 and h >= 17) or (d == 6 and h < 18):
+        return False
+    return h != 17
+
+# إشارات تجربة قديمة (24 الشهر) كانت تنشحن مع التطبيق وتبين كأنها صفقات جديدة: منمحيها
+SEEDS = {"GOLD:-1:1798116180", "GOLD:-1:1798122540", "NASDAQ:1:1798116300", "GOLD:-1:1798127220"}
+AIP = os.path.join(HERE, "ai_plan.json")  # آخر خطة للذكاء لكل سوق
+def real(signals):  # ومنمحي كمان أي إشارة انعملت والسوق مسكر
+    return [s for s in signals if s.get("key") not in SEEDS and ("created" not in s or market_open(s["created"]))]
+def read_json(path):
+    try:
+        with open(path, encoding="utf-8") as f: return json.load(f)
+    except Exception: return {}
+def load_signals(): return real(read_json(DB).get("signals", []))
 if os.path.exists(DB):
     with open(DB, encoding="utf-8") as f:
         db.update(json.load(f))
+    db["signals"] = real(db["signals"])
 live = {"prices": {}, "candles": {}, "calendar": [], "news": [], "status": "عم يبلّش..."}
 
 def save():
@@ -129,6 +149,67 @@ def session():
     m = t.hour * 60 + t.minute
     if t.weekday() < 5 and 120 <= m < 300: return "London"
     if t.weekday() < 5 and 420 <= m < 660: return "New York"
+
+def next_open():
+    t = int((time.time() + OFF[0]) // 3600 + 1) * 3600
+    while not market_open(t): t += 3600
+    return datetime.fromtimestamp(t, TZ)
+
+def ai_signal(name, p):  # خطة الذكاء بشكل إشارة، حتى تنتابع وتنرسم متل غيرها
+    d = 1 if p["decision"] == "buy" else -1
+    entry, sl, tps = p["entry"], p["sl"], p["tps"]
+    risk = abs(entry - sl)
+    now_in = abs(p["price"] - entry) <= 0.1 * risk
+    s = dict(key=p["id"], when=datetime.fromtimestamp(p["created"], TZ).strftime("%Y-%m-%d %H:%M"), symbol=name, d=d,
+             side="شراء BUY" if d == 1 else "بيع SELL", grade="AI", entry=entry, sl=sl, stop=sl, tp=tps[-1], tps=tps,
+             hit=0, rr=round(abs(tps[-1] - entry) / risk, 2), be=0, part=0, step=0, secured=False, peak=0, session="",
+             status="open" if now_in else "pending", r=0, mfe=0, mae=0, note="", taken=False,
+             created=p["created"], last=p["created"], ttl=14400, reason="تحليل الذكاء")
+    if not now_in:
+        s["cross"] = "up" if entry > p["price"] else "down"  # من وين لازم يجي السعر للدخول
+    return s
+
+def ingest_ai():  # خطط الذكاء المكتوبة: منتابعها، وأحدث وحدة بتحل محل القديمة
+    for name, p in read_json(AIP).items():
+        if any(s["key"] == p["id"] for s in db["signals"]) or time.time() + OFF[0] - p["created"] > 14400:
+            continue
+        mine = [s for s in db["signals"] if s.get("grade") == "AI" and s["symbol"] == name and s["status"] in ("pending", "open")]
+        with lock:
+            for s in mine:
+                if s["status"] == "pending" or p["decision"] != "wait":
+                    s.update(status="expired", note="انعمل تحليل أحدث")
+            if p["decision"] != "wait":
+                db["signals"].append(ai_signal(name, p))
+
+def targets(s):  # أهداف أي إشارة بالترتيب
+    if s.get("tps"): return s["tps"]
+    risk = abs(s["entry"] - s["sl"])
+    first = [round(s["entry"] + s["be"] * risk * s["d"], 5)] if s.get("part") else []
+    return first + [s["tp"]]
+
+def shown_plan(sym):  # للشاشة: أحدث إشارة شغّالة، أو يلي خلصت من أقل من ساعتين
+    sigs = [s for s in load_signals() if s["symbol"] == sym]
+    p = read_json(AIP).get(sym)
+    if p and not any(s["key"] == p["id"] for s in sigs):  # لسا الخدمة ما استلمتها
+        sigs = [s for s in sigs if not (s.get("grade") == "AI" and s["status"] == "pending")]
+        if p["decision"] != "wait" and time.time() - p["created"] < 14400:
+            sigs.append(ai_signal(sym, p))
+    live_ = [s for s in sigs if s["status"] in ("pending", "open")]
+    done = [s for s in sigs if s["status"] in ("win", "loss", "be") and time.time() - s.get("last", 0) < 7200]
+    return max(live_ or done, key=lambda s: s["created"], default=None)
+
+def progress(s, price):  # وين صرنا
+    if s["status"] == "pending": return f"ناطر يوصل الدخول {fmt(s['entry'])}"
+    if s["status"] != "open": return ST.get(s["status"], s["status"])
+    d, entry, stop, tps = s["d"], s["entry"], s.get("stop", s["sl"]), targets(s)
+    if not price: return "داخلين"
+    hit = max(s.get("hit", 0), 1 if s.get("secured") and len(tps) > 1 else 0)
+    done = f"وصل TP{hit} · " if hit else ""
+    goal = tps[min(hit, len(tps) - 1)]
+    move = (price - entry) * d
+    if move >= 0:
+        return f"{done}{int(min(100, 100 * move / (abs(goal - entry) or 1)))}% عالطريق لـ TP{min(hit, len(tps) - 1) + 1}"
+    return f"{done}{int(min(100, 100 * -move / (abs(entry - stop) or 1)))}% عالطريق للـ SL"
 
 def pivots(x, fn):  # قمم وقيعان مؤكدة بشمعتين من كل جهة
     return [i for i in range(2, len(x) - 2) if x[i] == fn(x[i - 2:i + 3])]
@@ -243,8 +324,8 @@ def finish(s, status, r, note, cur):
         note += " (كان في خبر قوي وقتها)"
     r = round(r, 2)
     s.update(status=status, r=r, note=note)
-    result = f" ({r:+g}R)" if status in ("win", "loss", "be") else ""
-    tg(f"{ST[status]} | {s['symbol']} {s['side']}: {note}{result}")
+    head = {"win": "الإشارة سكّرت بربح", "loss": "الإشارة ضربت SL", "be": "الإشارة رجعت للدخول"}.get(status, "الإشارة انلغت")
+    tg(f"{head} | {s['symbol']} {s['side']}\n{note}")
 
 def secure(s, d, risk):  # تأمين الربح ورفع الوقف درجة درجة
     be, step = s.get("be", 0), s.get("step", 0)
@@ -269,13 +350,19 @@ def track(s, cur, bars):
     rr = s.get("rr", RR)
     for b in bars:
         s["last"] = b["time"]
+        if not market_open(b["time"]):
+            continue  # حركة وقت السوق مسكر ما بتنحسب
         hi, lo = b["high"], b["low"]
         worst, best, filled = (lo, hi, lo <= s["entry"]) if d == 1 else (hi, lo, hi >= s["entry"])
+        if "cross" in s:
+            filled = hi >= s["entry"] if s["cross"] == "up" else lo <= s["entry"]
         new = False
         if s["status"] == "pending":
             if filled:
                 s["status"], new = "open", True
-                tg(f"تفعّلت | {s['symbol']} {s['side']} عند {px_(s['symbol'], s['entry'])}")
+                tg(f"السعر وصل الدخول | {s['symbol']} {s['side']}\nدخول {px_(s['symbol'], s['entry'])} | SL {px_(s['symbol'], s['sl'])}")
+            elif "cross" in s and (worst - s["sl"]) * d <= 0:
+                return finish(s, "missed", 0, "ضرب SL قبل ما يوصل الدخول", cur)
             elif (best - s["entry"]) * d >= min(rr, 2) * risk:
                 return finish(s, "missed", 0, "راح للهدف بدون ما يرجع للدخول", cur)
             elif s["last"] - s["created"] > s.get("ttl", 7200):
@@ -299,6 +386,10 @@ def track(s, cur, bars):
             note = ("انعكس فوراً: يمكن الاتجاه غلط أو سحب السيولة ما كان خالص" if s["mfe"] < 0.3 else
                     "تحرك شوي لصالحك وبعدين ضرب SL")
             return finish(s, "loss", r, note, cur)
+        tps = s.get("tps", [])
+        while not new and s.get("hit", 0) < len(tps) - 1 and (best - tps[s.get("hit", 0)]) * d >= 0:
+            s["hit"] = s.get("hit", 0) + 1
+            tg(f"وصل TP{s['hit']} | {s['symbol']} {s['side']}\n{px_(s['symbol'], tps[s['hit'] - 1])} (فيك تنقل SL للدخول)")
         if not new and (best - s["tp"]) * d >= 0:
             part = s.get("part", 0)
             return finish(s, "win", part * s.get("be", 0) + (1 - part) * rr, "وصل الهدف", cur)
@@ -331,7 +422,7 @@ def open_candle_scan(name, url, sym, cur):
     if t.weekday() >= 5 or not t0 + 300 <= now < t0 + 5400:
         return False
     key = f"{name}:930:{t:%Y-%m-%d}"
-    if near(cur) or any(s["key"] == key or (s["symbol"] == name and s["status"] == "open") for s in db["signals"]):
+    if near(cur) or any(s["key"] == key or (s["symbol"] == name and s["status"] == "open" and s.get("grade") != "AI") for s in db["signals"]):
         return False
     r = closed(candles(url, sym, "1m"))
     if not r["time"] or now - r["time"][-1] > 180:  # ما منلحق إشارة قديمة
@@ -358,6 +449,10 @@ def open_candle_scan(name, url, sym, cur):
     return True
 
 def scan_once():
+    if not market_open():  # لا إشارات ولا متابعة ولا إشعارات
+        live["status"] = "متصل، السوق مسكر"
+        return
+    ingest_ai()
     ses, errors = session(), []
     for name, (url, sym, cur) in SYMBOLS.items():
         try:
@@ -371,7 +466,7 @@ def scan_once():
                 bars = klines(url, sym, "1m", startTime=(s["last"] + 60) * 1000, limit=1000)
                 with lock:
                     track(s, cur, [b for b in bars if b["end"] < time.time() + OFF[0]])
-            if open_candle_scan(name, url, sym, cur) or active or not ses or near(cur):
+            if open_candle_scan(name, url, sym, cur) or any(s.get("grade") != "AI" for s in active) or not ses or near(cur):
                 continue
             d = trend(h1)
             bars = closed(m5)
@@ -439,8 +534,6 @@ def goal_info():
     rest = max(0, db["goal"]["month"] - ms)
     return ms, sum(db["days"].values()), rest, left, rest / left if left else rest
 
-OFF = [0]  # فرق ساعة التلفون عن ساعة السيرفر
-TZ, NY = ZoneInfo("Asia/Beirut"), ZoneInfo("America/New_York")
 STRAT = {"GOLD": ("1m", "15m", 1800), "NASDAQ": ("15m", "1h", 21600), "EURUSD": ("15m", "1h", 21600)}
 SECS = {"1m": 60, "5m": 300, "15m": 900, "1h": 3600, "4h": 14400, "1d": 86400}
 ZONES = (("Asia", 1200, 1440, "#7e57c2"), ("London", 120, 300, "#2962ff"), ("New York", 420, 660, "#ff9800"))
@@ -482,7 +575,6 @@ def worker():
         OFF[0] = json.loads(get("https://fapi.binance.com/fapi/v1/time"))["serverTime"] / 1000 - time.time()
     except Exception as e:
         print(e)
-    tg("Mika_INVESTING اشتغل")
     while True:
         try:
             scan_once()

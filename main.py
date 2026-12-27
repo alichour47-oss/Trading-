@@ -6,7 +6,6 @@ from bidi.algorithm import get_display
 from kivy.app import App
 from kivy.clock import Clock
 from kivy.animation import Animation
-from kivy.core.clipboard import Clipboard
 from kivy.core.window import Window
 from kivy.core.audio import SoundLoader
 from kivy.core.text import Label as CoreLabel
@@ -47,8 +46,10 @@ def scroll(*w):
 def card(size=14):
     l = paint(Label(font_name=FONT, halign="right", size_hint_y=None, padding=(dp(14), dp(12)), font_size=sp(size)), CARD)
     l.bind(width=lambda w, v: setattr(w, "text_size", (v, None)), texture_size=lambda w, v: setattr(w, "height", v[1])); return l
-def write(t, x, y, color=(.6, .65, .8, 1)):
-    l = CoreLabel(text=t, font_size=sp(10), font_name=FONT); l.refresh(); Color(*color); Rectangle(texture=l.texture, pos=(x, y), size=l.texture.size)
+def write(t, x, y, color=(.6, .65, .8, 1), back=False):
+    l = CoreLabel(text=t, font_size=sp(10), font_name=FONT); l.refresh()
+    if back: Color(*CARD[:3], .92); Rectangle(pos=(x - dp(3), y), size=(l.texture.size[0] + dp(6), l.texture.size[1]))
+    Color(*color); Rectangle(texture=l.texture, pos=(x, y), size=l.texture.size)
 class Clip(BoxLayout, StencilView): pass
 
 class Chart(Widget):
@@ -64,7 +65,8 @@ class Chart(Widget):
         with s.canvas:
             Color(*CARD); RoundedRectangle(pos=s.pos, size=s.size, radius=[dp(14)])
             if len(v) < 2: return write("Loading...", s.center_x, s.center_y)
-            lo, hi = min(b["low"] for b in v), max(b["high"] for b in v); mid, half = (hi + lo) / 2, max(hi - lo, (hi + lo) / 2 * .001) * .58; lo, hi = mid - half, mid + half  # سوق واقف ما يبين جبال
+            lv = [x for g in s.sig for x in [g["entry"], g.get("stop", g["sl"])] + E.targets(g)]
+            lo, hi = min([b["low"] for b in v] + lv), max([b["high"] for b in v] + lv); mid, half = (hi + lo) / 2, max(hi - lo, (hi + lo) / 2 * .001) * .58; lo, hi = mid - half, mid + half  # سوق واقف ما يبين جبال
             t0, step, w, h = v[0]["time"], v[-1]["time"] - v[-2]["time"], s.width / (s.n + 9), s.height
             s.X = lambda t: s.x + (t - t0) / step * w
             s.Y = lambda p: s.y + (p - lo) / (hi - lo) * h
@@ -80,10 +82,14 @@ class Chart(Widget):
                 for per, col in ((20, ACC), (50, (1, .75, .2, 1))):
                     m = E.ema([b["close"] for b in s.bars], per)[a:end]
                     Color(*col); Line(points=[c for b, val in zip(v, m) for c in (s.X(b["time"]) + w / 2, s.Y(val))], width=1.3)
+            tags = []
             for g in s.sig:
-                for key, col in (("entry", ACC), ("stop", DN), ("tp", UP)):
-                    if lo < g.get(key, 0) < hi:
-                        Color(*col); Line(points=[s.x, s.Y(g[key]), s.right, s.Y(g[key])], dash_length=8, dash_offset=6); write(key.upper(), s.x + 6, s.Y(g[key]), col)
+                e, sl, tps = g["entry"], g.get("stop", g["sl"]), E.targets(g)
+                x0 = max(s.x, min(s.X(g["created"]), s.x + s.width * .6))
+                for far, col in ((sl, DN), (tps[-1], UP)):
+                    Color(*col[:3], .13); Rectangle(pos=(x0, min(s.Y(e), s.Y(far))), size=(s.right - x0, abs(s.Y(e) - s.Y(far))))
+                for name, p, col in [(ar("دخول"), e, ACC), ("SL", sl, DN)] + [(f"TP{i + 1}", t, UP) for i, t in enumerate(tps)]:
+                    Color(*col); Line(points=[s.x, s.Y(p), s.right, s.Y(p)], width=1.2); tags.append((f"{E.fmt(p)}  {name}", s.Y(p) + 2, col))
             for i, (k, t1, p1, t2, p2) in enumerate(s.my()):
                 x1, y1, x2, y2 = s.X(t1), s.Y(p1), s.X(t2), s.Y(p2); Color(*ACC)
                 if k == "h": Line(points=[s.x, y1, s.right, y1], width=1.5); write(f"{E.fmt(p1)}", s.x + 6, y1, (1, 1, 1, 1))
@@ -96,6 +102,7 @@ class Chart(Widget):
                 if i == s.sel:
                     Color(1, .8, .2)
                     for x, y in ((x1, y1), (x2, y2)): Line(circle=(x, y, dp(8)), width=2)
+            for text, y, col in tags: write(text, s.x + 8, y, col, True)
     def hit(s, q, x, y):
         k, t1, p1, t2, p2 = q; x1, y1, x2, y2 = s.X(t1), s.Y(p1), s.X(t2), s.Y(p2)
         if k == "h": return abs(y - y1) < dp(14)
@@ -133,18 +140,6 @@ class Chart(Widget):
         if s.sel is not None and s.sel < len(s.my()): s.my().pop(s.sel); s.sel = None; s.keep()
     def zoom(s, k): s.n = max(20, min(200, int(s.n * k))); s.draw()
 
-class Curve(Widget):
-    v = (1000.0,)
-    def __init__(s, **k):
-        super().__init__(**k); s.bind(pos=s.redraw, size=s.redraw)
-    def show(s, v): s.v = v; s.redraw()
-    def redraw(s, *_):
-        v = s.v; s.canvas.clear()
-        with s.canvas:
-            Color(*CARD); RoundedRectangle(pos=s.pos, size=s.size, radius=[dp(14)]); Color(*ACC)
-            lo, d = min(v), (max(v) - min(v)) or 1
-            Line(points=[c for i, y in enumerate(v) for c in (s.x + 12 + i * (s.width - 24) / max(1, len(v) - 1), s.y + 12 + (y - lo) / d * (s.height - 24))], width=2)
-
 def prices():
     while True:
         for n, (url, code, _) in list(E.SYMBOLS.items()):
@@ -153,28 +148,31 @@ def prices():
             except Exception as ex: quotes[n] = None; E.live["net_error"] = E.why(ex)
         time.sleep(15)
 
+SOURCE = {"AI": "الذكاء", "شمعة 9:30": "شمعة 9:30"}
+DAYS = "الإثنين الثلاثاء الأربعاء الخميس الجمعة السبت الأحد".split()
+def source(g): return SOURCE.get(g.get("grade"), "استراتيجيتك")
+
 class Mika(App):
-    title, snd, mt = "MIKA Trade", None, 0
+    title, snd, mt, busy = "MIKA Trade", None, 0, None
     def build(s):
         Window.clearcolor = BG
         Window.softinput_mode = "below_target"
         sm = s.sm = ScreenManager(transition=SlideTransition(duration=.25)); nav = box(h=50); s.nav = {}
         def tab(name, title, w):
             x = Screen(name=name); x.add_widget(w); sm.add_widget(x); s.nav[name] = btn(title, lambda: s.go(name), font_size=sp(11)); nav.add_widget(s.nav[name])
-        s.home, s.pos = card(17), card()
-        tab("home", "الرئيسية", box(s.home, s.pos, Widget(size_hint_y=1), tall("افتح الشارت", lambda: s.go("trade"), ACC), tall("التحليل", lambda: s.go("analytics")), v=True))
+        s.home, s.pos, s.journal = card(16), card(), card(12)
+        tab("home", "الرئيسية", box(scroll(s.home, s.pos, s.journal), tall("افتح الشارت", lambda: s.go("trade")), tall("حلّل بالذكاء", lambda: (s.go("trade"), s.analyze()), ACC), v=True))
         s.mk = {n: tall(n, lambda n=n: s.sym(n)) for n in E.SYMBOLS}
         s.src = card(11)
         tab("markets", "الأسواق", scroll(*s.mk.values(), s.src))
         c = s.chart = Chart(); clip = Clip(); clip.add_widget(c)
         s.head = Label(font_name=FONT, font_size=sp(19), bold=True, size_hint_y=None, height=dp(34))
+        s.plan = Label(font_name=FONT, font_size=sp(13), color=(.75, .78, .9, 1), size_hint_y=None, height=dp(24))
         tfs = box(*[btn(t, lambda t=t: s.tf(t)) for t in ("1m", "5m", "15m", "1h", "4h")], btn("EMA", lambda: (setattr(c, "ema", not c.ema), c.draw())), btn("+", lambda: c.zoom(.8)), btn("−", lambda: c.zoom(1.25)), h=34)
         tools = box(*[btn(n, lambda k=k: setattr(c, "tool", k)) for k, n in (("h", "خط"), ("t", "ترند"), ("b", "مربع"), ("f", "فيبو"))], btn("امسح", c.delete, DN), h=44)
-        tab("trade", "الشارت", box(s.head, tfs, clip, tools, v=True))
-        s.curve, s.journal = Curve(size_hint_y=None, height=dp(130)), card(12)
-        tab("portfolio", "المحفظة", box(s.curve, scroll(s.journal), tall("انسخ التقرير (صفقات + ذاكرة)", s.report, ACC), v=True))
-        s.stats, s.out = card(), card()
-        tab("analytics", "التحليل", box(scroll(s.stats, s.out), tall("تحليل إضافي (اختياري)", s.analyze, ACC), v=True))
+        tab("trade", "الشارت", box(s.head, s.plan, tfs, clip, tools, tall("حلّل بالذكاء وارسم الخطة", s.analyze, ACC), v=True))
+        s.out = card()
+        tab("analytics", "الذكاء", box(scroll(s.out), tall("حلّل بالذكاء", s.analyze, ACC), v=True))
         cf = ai.load(ai.CFG, {})
         MODELS = (("gemini-3.8-flash", "الأذكى"), ("gemini-3.6-flash", "متوازن"), ("gemini-3.5-flash-lite", "الأسرع"))
         model_sel, mbtns, model_lbl = {"v": cf.get("model") or MODELS[0][0]}, {}, card(11)
@@ -209,8 +207,9 @@ class Mika(App):
             data = {**{k: v.text.strip() for k, v in f.items()}, "model": model_sel["v"], "gemini_keys": gkeys, "gemini_key_i": min(i, max(0, len(gkeys) - 1))}
             ai.save_cfg(data)
         fh_title = card(11); fh_title.text = ar("مفتاح finnhub (اختياري، مش مفتاح Gemini)")
-        s.songs, s.cal = stack(), card(12)
-        tab("more", "المزيد", scroll(tall("حمّل موسيقى الموبايل", s.music, ACC), s.songs, tall("وقّف الموسيقى", s.hush), s.cal, model_title, model_row, model_lbl, keys_title, keys_box, add_row, fh_title, f["finnhub"], tall("حفظ المفاتيح", lambda: (add_key(), store())), tall("طفّي كل شي واطلع", s.quit_all, DN)))
+        s.songs, s.cal, s.now = stack(), card(12), card(12)
+        s.now.text = ar("الموسيقى واقفة")
+        tab("more", "المزيد", scroll(tall("حمّل موسيقى الموبايل", s.music, ACC), s.now, tall("وقّف الموسيقى", s.hush), s.songs, s.cal, model_title, model_row, model_lbl, keys_title, keys_box, add_row, fh_title, f["finnhub"], tall("حفظ المفاتيح", lambda: (add_key(), store())), tall("طفّي كل شي واطلع", s.quit_all, DN)))
         root = FloatLayout(); main = box(sm, nav, v=True); main.padding = dp(8); root.add_widget(main)
         splash = paint(FloatLayout(), BG, 0)
         mark = Image(source=os.path.join(E.SRC, "icon.png"), size_hint=(None, None), size=(dp(108), dp(108)), pos_hint={"center_x": .5, "center_y": .58}, opacity=0)
@@ -229,15 +228,25 @@ class Mika(App):
     def reset(s):
         c, sym, tf = s.chart, E.view["sym"], E.view["tf"]
         c.off, c.sel, c.bars = 0, None, E.cache.get((E.SYMBOLS[sym][1], tf), [])  # يلي محمّل من قبل بيبين دغري
-        s.title_line(sym, c.bars); c.draw()
+        s.title_line(sym, c.bars); s.refresh_plan(); c.draw()
     def title_line(s, sym, bars):
-        t = datetime.now(E.NY); w = t.weekday()
-        off = w == 5 or (w == 4 and t.hour >= 17) or (w == 6 and t.hour < 18)
-        s.head.text = f"{sym}  {E.fmt(bars[-1]['close']) if bars else '...'}  {ar('ويكند') if off else E.session() or ''}"
+        state = (E.session() or "") if E.market_open() else ar("السوق مسكر")
+        s.head.text = f"{sym}  {E.fmt(bars[-1]['close']) if bars else '...'}  {state}"
+    def refresh_plan(s):
+        c, sym = s.chart, E.view["sym"]
+        g = E.shown_plan(sym)
+        c.sig = [g] if g else []
+        price = c.bars[-1]["close"] if c.bars else None
+        last = E.read_json(E.AIP).get(sym)
+        if s.busy == sym: text = "الذكاء عم يحلّل..."
+        elif g: text = f"{source(g)} · {'شراء' if g['d'] == 1 else 'بيع'} · " + (E.progress(g, price) if E.market_open() else "السوق مسكر")
+        elif last and last["decision"] == "wait" and time.time() - last["created"] < 3600: text = "الذكاء: انتظر، ما في دخول هلق"
+        else: text = "ما في خطة على هالسوق" if E.market_open() else "السوق مسكر، ما في إشارات"
+        s.plan.text = ar(text)
     def chart_tick(s, *_):
         c, d = s.chart, E.live.get("chart")
         if d and d[:2] == (E.view["sym"], E.view["tf"]) and not c.drag and d[2] is not c.bars:
-            c.bars = d[2]; s.title_line(d[0], d[2]); c.draw()
+            c.bars = d[2]; s.title_line(d[0], d[2]); s.refresh_plan(); c.draw()
     def on_start(s):
         if platform == "android":
             from android.permissions import request_permissions
@@ -246,21 +255,26 @@ class Mika(App):
         Clock.schedule_interval(s.tick, 2)
         Clock.schedule_interval(s.chart_tick, .4)
     def tick(s, *_):
-        sig = ai.load(E.DB, {}).get("signals", []); done = [g for g in sig if g.get("status") in ("win", "loss")]
+        sig = E.load_signals()
         openp = [g for g in sig if g.get("status") in ("open", "pending")]
-        bal, curve = 1000.0, [1000.0]
-        for g in done: bal *= 1 + .01 * g.get("r", 0); curve.append(bal)
-        def rate(l): return f"{sum(g['status'] == 'win' for g in l)}/{len(l)}"
-        s.home.text = ar(f"حساب تجريبي (مخاطرة 1% للصفقة)\n$ {bal:,.2f}\nالربح والخسارة: {bal - 1000:+.2f} $\nصفقات رابحة: {rate(done)}")
-        start = datetime.now(E.NY).replace(hour=9, minute=35)
-        a, b = (x.astimezone(E.TZ).strftime("%H:%M") for x in (start, start.replace(hour=11, minute=0)))
-        s.home.text += "\n" + ar(f"استراتيجية شمعة 9:30 شغّالة\nبتدوّر من {a} لـ {b} (بيروت)")
-        s.pos.text = ar("صفقات مفتوحة\n" + ("\n".join(f"{g['symbol']} {g['side']}\nدخول {E.fmt(g['entry'])}\nSL {E.fmt(g['stop'])} | TP {E.fmt(g['tp'])}" for g in openp) or "ما في صفقات مفتوحة"))
-        s.curve.show(curve)
-        s.journal.text = ar("\n\n".join(f"{g['when']} | {g['symbol']} {g['side']}\n{E.ST.get(g['status'], g['status'])} {g.get('r', 0):+}R {g.get('note', '')}" for g in sig[::-1][:30]) or "السجل فاضي")
-        s.stats.text = ar(learn.summary())
+        closed = [g for g in sig if g.get("status") in ("win", "loss", "be")]
+        if E.market_open():
+            state = "السوق مفتوح" + (f" · جلسة {E.session()}" if E.session() else "")
+        else:
+            t = E.next_open()
+            state = f"السوق مسكر\nبيفتح {DAYS[t.weekday()]} {t:%H:%M} بتوقيت بيروت\nلحد وقتها ما في إشارات"
+        ready = "في مفتاح ذكاء محفوظ" if ai.configured() else "ما في مفتاح ذكاء: حطه من المزيد"
+        s.home.text = ar(f"{state}\n{ready}")
+        def price(g): return E.live["prices"].get(g["symbol"], {}).get("bid") or (quotes.get(g["symbol"]) or [None])[0]
+        s.pos.text = ar("إشارات شغّالة\n" + ("\n\n".join(
+            f"{g['symbol']} · {'شراء' if g['d'] == 1 else 'بيع'} · {source(g)}\nدخول {E.fmt(g['entry'])} | SL {E.fmt(g.get('stop', g['sl']))}\n"
+            + " | ".join(f"TP{i + 1} {E.fmt(t)}" for i, t in enumerate(E.targets(g))) + "\n" + (E.progress(g, price(g)) if E.market_open() else "السوق مسكر")
+            for g in openp) or "ما في إشارة هلق"))
+        s.journal.text = ar("آخر الإشارات يلي خلصت\n" + ("\n".join(
+            f"{g['when'][5:]} {g['symbol']} {'شراء' if g['d'] == 1 else 'بيع'}: {E.ST[g['status']]}" for g in closed[::-1][:8]) or "لسا ما في"))
         if os.path.exists(ai.MEM) and os.path.getmtime(ai.MEM) != s.mt:
-            s.mt = os.path.getmtime(ai.MEM); s.out.text = ar("\n## ".join(learn.tail(ai.MEM, 6000).split("\n## ")[-3:]))
+            s.mt = os.path.getmtime(ai.MEM); parts = [x.strip() for x in learn.tail(ai.MEM, 6000).split("\n## ") if x.strip()]
+            s.out.text = ar("\n\n".join(x.removeprefix("## ") for x in parts[-3:][::-1]))
         soon = "\n".join(f"{e['date'][5:16]} {e['country']} {e['title']}" for e in E.live["calendar"] if e["impact"] == "High" and e["ts"] > time.time())
         s.cal.text = ar("أخبار اقتصادية قوية جاية\n" + (soon[:500] or ("ما في أخبار قوية باقية هالأسبوع" if E.live["calendar"] else "لسا ما تحمّل التقويم")))
         for n, b in s.mk.items():
@@ -268,32 +282,47 @@ class Mika(App):
         err = E.live.get("net_error")
         s.src.text = ar("المصدر: Binance (الذهب وناسداك عقود مشتقة)" + (f"\nسبب الخطأ: {err}" if err else ""))
         c = s.chart
-        c.sig = [g for g in openp if g["symbol"] == E.view["sym"]]
-        s.chart_tick()
+        s.chart_tick(); s.refresh_plan()
         if not c.drag: c.draw()
-    def report(s):
-        Clipboard.copy(learn.report()); s.go("analytics")
-        s.out.text = ar("انتسخ التقرير. لصقه بالمحادثة وقت بدك نطوّر.")
     def analyze(s):
-        s.out.text = ar("عم حلّل..."); sym = E.view["sym"]
+        if s.busy: return
+        sym = s.busy = E.view["sym"]
+        s.out.text = ar(f"عم حلّل {sym}..."); s.refresh_plan()
         def work():
-            a = ai.ask(f"حلل {sym}", sym); Clock.schedule_once(lambda *_: setattr(s.out, "text", ar(a)))
+            a = ai.ask(f"حلل {sym}", sym, plan=True)
+            def done(*_):
+                s.busy = None; s.out.text = ar(a); s.refresh_plan(); s.chart.draw()
+                s.go("trade" if a.startswith(("القرار: شراء", "القرار: بيع")) else "analytics")  # خطة: عالشارت، غيرها: السبب
+            Clock.schedule_once(done)
         threading.Thread(target=work, daemon=True).start()
     def music(s):
         def fill(*_):
             s.songs.clear_widgets()
-            found = [p for d in ("Music", "Download") for p in glob.glob(f"/storage/emulated/0/{d}/**/*.*", recursive=True) if p.lower().endswith((".mp3", ".m4a", ".ogg", ".wav"))]
-            for p in found[:30]: s.songs.add_widget(tall(os.path.basename(p)[:30], lambda p=p: s.play(p)))
+            found = [p for d in ("Music", "Download") for p in glob.glob(f"/storage/emulated/0/{d}/**/*.*", recursive=True) if p.lower().endswith((".mp3", ".m4a", ".aac", ".ogg", ".opus", ".flac", ".wav"))]
+            for p in sorted(found, key=os.path.getmtime, reverse=True)[:60]: s.songs.add_widget(tall(os.path.basename(p)[:30], lambda p=p: s.play(p)))
             if not found: s.songs.add_widget(tall("ما لقيت أغاني بمجلد Music أو Download", fill))
         if platform == "android":
             from android.permissions import request_permissions
             request_permissions(["android.permission.READ_MEDIA_AUDIO", "android.permission.READ_EXTERNAL_STORAGE"], lambda *_: Clock.schedule_once(fill))
         else: fill()
     def play(s, p):
-        s.hush(); s.snd = SoundLoader.load(p)
-        if s.snd: s.snd.loop = True; s.snd.play()
+        s.hush()
+        try:
+            if platform == "android":  # مشغّل Kivy هون ما بيعرف غير wav
+                from jnius import autoclass
+                m = autoclass("android.media.MediaPlayer")()
+                m.setDataSource(p); m.setLooping(True); m.prepare(); m.start()
+            else:
+                m = SoundLoader.load(p); m.loop = True; m.play()
+            s.snd = m; s.now.text = ar(f"عم يشتغل: {os.path.basename(p)}")
+        except Exception as ex:
+            s.now.text = ar(f"ما اشتغل الملف: {os.path.basename(p)}\n{ex}")
     def hush(s):
-        if s.snd: s.snd.stop()
+        m, s.snd = s.snd, None
+        if m:
+            m.stop()
+            if platform == "android": m.release()
+        s.now.text = ar("الموسيقى واقفة")
     def service(s, op):
         if platform == "android":
             from jnius import autoclass
