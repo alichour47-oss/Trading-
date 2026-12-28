@@ -1,4 +1,4 @@
-import os, threading, time, certifi
+import json, os, threading, time, certifi
 os.environ["SSL_CERT_FILE"] = certifi.where()
 import engine as E, ai, learn
 from jnius import autoclass as J
@@ -27,7 +27,15 @@ def notify(text, title, nid=None, pct=None):
     else:
         b.setProgress(100, pct, False); b.setOngoing(True); b.setOnlyAlertOnce(True)
     NM.notify(nid or int(time.time() * 10) % 1000000 + 200000, b.build())
-def opinion(q, title): notify(ai.ask(q), title)
+def opinion(q, title):
+    r = ai.run(q, model=ai.LITE)
+    if r["ok"]: notify(r["text"], title)  # الأخطاء ما بتنبعت كإشعار
+def vet(s):  # رأي الذكاء بإشارة الاستراتيجية: بينكتب عليها وبيوصلك إشعار
+    try: label, reason = ai.vet(s)
+    except Exception as ex:
+        print("vet:", ex); return
+    with E.lock: s["verdict"] = label
+    notify(f"{label}\n{reason}", f"رأي الذكاء · {s['symbol']}")
 def tg(t):
     head, _, body = t.partition("\n")
     new = head.startswith("فرصة")
@@ -35,8 +43,8 @@ def tg(t):
         why = learn.weak(E.db["signals"][-1])
         if why: body = f"تحذير: ما بنصح فيها، {why}\n{body}"
     notify(body or head, head)
-    if new and ai.configured():
-        threading.Thread(target=opinion, args=(t, "رأي الذكاء"), daemon=True).start()
+    if new and ai.configured() and E.db["signals"]:
+        threading.Thread(target=vet, args=(E.db["signals"][-1],), daemon=True).start()
 def live():
     shown = set()
     while True:
@@ -65,16 +73,50 @@ def news():
                     last_ai = time.time()
                     opinion("خبر جديد، قيّم تأثيره (جيد أو سيئ ولمين) على الذهب وناسداك: " + body, "تحليل الخبر")
         time.sleep(600 if seen else 30)
-def sessions():
-    last = None
+def busy(sym):  # في إشارة أو خطة شغّالة على هالسوق
+    g = E.shown_plan(sym)
+    return bool(g and g["status"] in ("pending", "open")) or any(s["symbol"] == sym and s["status"] in ("pending", "open") for s in E.db["signals"])
+def keep(st):
+    tmp = E.HUNT + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f: json.dump(st, f, ensure_ascii=False)
+    os.replace(tmp, E.HUNT)
+def hunt(st, retry):
+    """جولة تحليل تلقائي: تقرير بأول الجلسة، وبعدها كل ربع ساعة وما بينبّه إلا إذا في فرصة واضحة."""
+    ses = E.session()
+    if not (ses and E.market_open() and ai.configured()): return
+    now = time.time() + E.OFF[0]
+    slot, day, ticks = int(now // 900), time.strftime("%F", time.gmtime(now)), E.quotes()
+    for sym in E.SYMBOLS:
+        tag = f"{day} {ses} {sym}"
+        first = tag not in st.setdefault("report", [])
+        free = not busy(sym) and not E.near(E.SYMBOLS[sym][2])
+        if not E.tradable(ticks.get(sym)) or not (first or free) or st.setdefault("slot", {}).get(sym) == slot or time.time() < retry.get(sym, 0):
+            continue
+        r = ai.run(f"تحليل {'بداية' if first else 'خلال'} جلسة {ses} لـ {sym}", sym, plan=free, model=ai.LITE, auto=True)
+        clock = E.datetime.now(E.TZ).strftime("%H:%M")
+        if not r["ok"]:  # خطأ مؤقت: منعيد بعد 3 دقايق بلا إشعار، والسبب بيبين بالرئيسية
+            retry[sym], st["error"] = time.time() + 180, f"{clock} {r['text'][:160]}"
+            keep(st)
+            continue
+        st.pop("error", None)
+        st["slot"][sym] = slot
+        p, result = r["plan"], "انتظر"
+        if p:
+            s = E.ai_signal(sym, p)
+            when = "دخول فوري بالسعر الحالي" if s["status"] == "open" else "ناطر السعر يوصل الدخول وبنبهك"
+            notify(f"{r['text']}\n{when}\nإشارة بس، ما انفتحت صفقة بحسابك", f"فرصة من الذكاء · {sym}")
+            result = f"{'شراء' if p['decision'] == 'buy' else 'بيع'} {p['confidence']}/10"
+        elif first:
+            notify(r["text"], f"{sym} · جلسة {ses}")
+        if first: st["report"] = st["report"][-30:] + [tag]
+        st.setdefault("last", {})[sym] = [clock, result if free else "في إشارة شغّالة"]
+        keep(st)
+def hunter():
+    st, retry = E.read_json(E.HUNT), {}
     while True:
-        try:
-            now = E.session()
-            if now and now != last and E.market_open() and ai.configured():
-                for sym in E.SYMBOLS: notify(ai.ask(f"تحليل بداية جلسة {now} لـ {sym}", sym), f"{sym} · {now}")
-                last = now
-        except Exception as ex: print(ex)
-        time.sleep(60)
+        try: hunt(st, retry)
+        except Exception as ex: print("hunt:", ex)
+        time.sleep(20)
 def keeper():
     last, n = "", 0
     while True:
@@ -87,6 +129,10 @@ def keeper():
         n += 1; time.sleep(60)
 if __name__ == "__main__":
     E.tg = tg
+    try:  # بدون هيدا بينام التلفون لما تطفي الشاشة وبتتأخر المراقبة
+        wake = S.getSystemService("power").newWakeLock(1, "mika:monitor")  # 1 = PARTIAL_WAKE_LOCK
+        wake.acquire()
+    except Exception as ex: print("wakelock:", ex)
     learn.tune()
-    for fn in (E.news_loop, news, live, keeper, sessions): threading.Thread(target=fn, daemon=True).start()
+    for fn in (E.news_loop, news, live, keeper, hunter): threading.Thread(target=fn, daemon=True).start()
     E.worker()

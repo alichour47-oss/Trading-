@@ -183,42 +183,49 @@ class Mika(App):
         s.out = card()
         tab("analytics", "الذكاء", box(scroll(s.out), tall("حلّل بالذكاء", s.analyze, ACC), v=True))
         cf = ai.load(ai.CFG, {})
-        MODELS = (("gemini-3.8-flash", "الأذكى"), ("gemini-3.6-flash", "متوازن"), ("gemini-3.5-flash-lite", "الأسرع"))
-        model_sel, mbtns, model_lbl = {"v": cf.get("model") or MODELS[0][0]}, {}, card(11)
+        model_sel, mbtns, model_lbl = {"v": cf.get("model") or ai.MODELS[0]}, {}, card(11)
         def pick_model(m):
             model_sel["v"] = m
             for k, b in mbtns.items(): b.c.rgba = ACC if k == m else CARD
-            model_lbl.text = ar(f"نموذج الذكاء الحالي: {m}")
-        for m, lbl in MODELS: mbtns[m] = tall(lbl, lambda m=m: pick_model(m))
-        pick_model(model_sel["v"]); model_row = box(*mbtns.values(), h=48)
-        model_title = card(11); model_title.text = ar("نوع نموذج الذكاء الاصطناعي (كل الخيارات هون ضمن الباقة المجانية)")
-        gkeys = list(cf.get("gemini_keys") or ([cf["gemini"]] if cf.get("gemini") else []))
+            model_lbl.text = ar(f"المساعد المختار: {ai.SHORT.get(m, m)}\nإذا وقف أو خلص حدو بينط لغيرو لحالو")
+        def model_row(names):
+            for m, lbl in names: mbtns[m] = tall(lbl, lambda m=m: (pick_model(m), store()))
+            return box(*[mbtns[m] for m, _ in names], h=48)
+        gem_row = model_row(list(zip(ai.MODELS, ("3.8 Flash", "3.6 Flash", "Flash-Lite"))))
+        groq_row = model_row(list(zip(ai.GROQ, ("GPT-OSS 120B", "Qwen 3.8", "GPT-OSS 20B"))))
+        pick_model(model_sel["v"])
+        model_title, groq_title = card(11), card(11)
+        model_title.text = ar("اختار المساعد (بيفحص الإشارات وزر التحليل). التحليل التلقائي بيمشي على Flash-Lite\nمن Gemini")
+        groq_title.text = ar("من Groq")
+        saved = {p: ai.keys(cf, p) for p in ("gemini", "groq")}
         keys_box, keys_title = stack(), card(11)
         def refresh_keys():
             keys_box.clear_widgets()
-            keys_title.text = ar(f"مفاتيح Gemini المحفوظة: {len(gkeys)}\n(إذا وحدة خلصت حصتها بينتقل للي بعدها)" if gkeys else "ما في ولا مفتاح Gemini محفوظ\nلصق المفتاح تحت واكبس إضافة")
-            for idx, k in enumerate(gkeys):
-                row = card(11); row.text = ar(f"مفتاح {idx + 1}: ····{k[-4:] if len(k) >= 4 else k}")
-                rm = btn("حذف", (lambda i=idx: (gkeys.pop(i), refresh_keys(), store())), DN, size_hint_x=None, width=dp(64), size_hint_y=None, height=dp(44))
-                keys_box.add_widget(box(row, rm, h=44))
+            keys_title.text = ar(f"المفاتيح المحفوظة: {sum(map(len, saved.values()))}\n(إذا واحد خلص حدو بينتقل لغيرو)" if any(saved.values()) else "ما في ولا مفتاح ذكاء محفوظ\nلصق المفتاح تحت واكبس إضافة")
+            for prov, name in (("gemini", "Gemini"), ("groq", "Groq")):
+                for idx, k in enumerate(saved[prov]):
+                    row = card(11); row.text = ar(f"{name} {idx + 1}: ····{k[-4:]}")
+                    rm = btn("حذف", (lambda p=prov, i=idx: (saved[p].pop(i), refresh_keys(), store())), DN, size_hint_x=None, width=dp(64), size_hint_y=None, height=dp(44))
+                    keys_box.add_widget(box(row, rm, h=44))
         def add_key():
-            v = new_key_in.text.strip()
-            if v:
-                if v not in gkeys: gkeys.append(v)
+            # كذا مفتاح بلصقة وحدة، ونوعه بيبان من أوله
+            vals = new_key_in.text.replace("gsk_", " gsk_").replace("AIza", " AIza").replace(",", " ").split()
+            for v in vals:
+                p = "groq" if v.startswith("gsk_") else "gemini"
+                if v not in saved[p]: saved[p].append(v)
+            if vals:
                 new_key_in.text = ""; refresh_keys(); store()
-        new_key_in = TextInput(hint_text=ar("مفتاح Gemini جديد"), font_name=FONT, padding=[dp(12), dp(13)], multiline=False, password=True, size_hint_y=None, height=dp(46), background_normal="", background_active="", background_color=CARD, foreground_color=(1, 1, 1, 1))
+        new_key_in = TextInput(hint_text=ar("لصق مفتاح Gemini أو Groq"), font_name=FONT, padding=[dp(12), dp(13)], multiline=False, password=True, size_hint_y=None, height=dp(46), background_normal="", background_active="", background_color=CARD, foreground_color=(1, 1, 1, 1))
         new_key_in.bind(focus=lambda w, on: None if on else add_key())  # كبس برّا الخانة = حفظ
         add_row = box(new_key_in, btn("إضافة", add_key, ACC, size_hint_x=None, width=dp(72), size_hint_y=None, height=dp(46)), h=46)
         refresh_keys()
         f = {"finnhub": TextInput(text=cf.get("finnhub", ""), hint_text="finnhub", padding=[dp(12), dp(13)], multiline=False, password=True, size_hint_y=None, height=dp(46), background_normal="", background_active="", background_color=CARD, foreground_color=(1, 1, 1, 1))}
         def store():
-            i = cf.get("gemini_key_i", 0)
-            data = {**{k: v.text.strip() for k, v in f.items()}, "model": model_sel["v"], "gemini_keys": gkeys, "gemini_key_i": min(i, max(0, len(gkeys) - 1))}
-            ai.save_cfg(data)
-        fh_title = card(11); fh_title.text = ar("مفتاح finnhub (اختياري، مش مفتاح Gemini)")
+            ai.save_cfg({**{k: v.text.strip() for k, v in f.items()}, "model": model_sel["v"], "gemini_keys": saved["gemini"], "groq_keys": saved["groq"]})
+        fh_title = card(11); fh_title.text = ar("مفتاح finnhub (اختياري، مش مفتاح ذكاء)")
         s.songs, s.cal, s.now = stack(), card(12), card(12)
         s.now.text = ar("الموسيقى واقفة")
-        tab("more", "المزيد", scroll(tall("حمّل موسيقى الموبايل", s.music, ACC), s.now, tall("وقّف الموسيقى", s.hush), s.songs, s.cal, model_title, model_row, model_lbl, keys_title, keys_box, add_row, fh_title, f["finnhub"], tall("حفظ المفاتيح", lambda: (add_key(), store())), tall("طفّي كل شي واطلع", s.quit_all, DN)))
+        tab("more", "المزيد", scroll(tall("حمّل موسيقى الموبايل", s.music, ACC), s.now, tall("وقّف الموسيقى", s.hush), s.songs, s.cal, model_title, gem_row, groq_title, groq_row, model_lbl, keys_title, keys_box, add_row, fh_title, f["finnhub"], tall("حفظ المفاتيح", lambda: (add_key(), store())), tall("طفّي كل شي واطلع", s.quit_all, DN)))
         root = FloatLayout(); main = box(sm, nav, v=True); main.padding = dp(8); root.add_widget(main)
         splash = paint(FloatLayout(), BG, 0)
         mark = Image(source=os.path.join(E.SRC, "icon.png"), size_hint=(None, None), size=(dp(108), dp(108)), pos_hint={"center_x": .5, "center_y": .58}, opacity=0)
@@ -248,7 +255,7 @@ class Mika(App):
         price = c.bars[-1]["close"] if c.bars else None
         last = E.read_json(E.AIP).get(sym)
         if s.busy == sym: text = "الذكاء عم يحلّل..."
-        elif g: text = f"{source(g)} · {'شراء' if g['d'] == 1 else 'بيع'} · " + (E.progress(g, price) if E.market_open() else "السوق مسكر")
+        elif g: text = f"{source(g)} · {'شراء' if g['d'] == 1 else 'بيع'} · " + (E.progress(g, price) if E.market_open() else "السوق مسكر") + (f"\nالذكاء: {g['verdict']}" if g.get("verdict") else "")
         elif last and last["decision"] == "wait" and time.time() - last["created"] < 3600: text = "الذكاء: انتظر، ما في دخول هلق"
         else: text = "ما في خطة على هالسوق" if E.market_open() else "السوق مسكر، ما في إشارات"
         s.plan.text = ar(text)
@@ -273,11 +280,15 @@ class Mika(App):
             t = E.next_open()
             state = f"السوق مسكر\nبيفتح {DAYS[t.weekday()]} {t:%H:%M} بتوقيت بيروت\nلحد وقتها ما في إشارات"
         ready = "في مفتاح ذكاء محفوظ" if ai.configured() else "ما في مفتاح ذكاء: حطه من المزيد"
-        s.home.text = ar(f"{state}\n{ready}")
+        hunted = E.read_json(E.HUNT)
+        checked = hunted.get("last", {})
+        auto = "الذكاء بيحلّل لحالو بجلسات لندن ونيويورك" + "".join(f"\n{n} {checked[n][0]}: {checked[n][1]}" for n in E.SYMBOLS if n in checked)
+        if hunted.get("error") and E.market_open() and E.session(): auto += f"\nآخر فحص ما مشي، رح يعيد لحالو: {hunted['error']}"
+        s.home.text = ar(f"{state}\n{ready}\n{auto}")
         def price(g): return E.live["prices"].get(g["symbol"], {}).get("bid") or (quotes.get(g["symbol"]) or [None])[0]
         s.pos.text = ar("إشارات شغّالة\n" + ("\n\n".join(
             f"{g['symbol']} · {'شراء' if g['d'] == 1 else 'بيع'} · {source(g)}\nدخول {E.fmt(g['entry'])} | SL {E.fmt(g.get('stop', g['sl']))}\n"
-            + " | ".join(f"TP{i + 1} {E.fmt(t)}" for i, t in enumerate(E.targets(g))) + "\n" + (E.progress(g, price(g)) if E.market_open() else "السوق مسكر")
+            + " | ".join(f"TP{i + 1} {E.fmt(t)}" for i, t in enumerate(E.targets(g))) + "\n" + (E.progress(g, price(g)) if E.market_open() else "السوق مسكر") + (f"\nالذكاء: {g['verdict']}" if g.get("verdict") else "")
             for g in openp) or "ما في إشارة هلق"))
         s.journal.text = ar("آخر الإشارات يلي خلصت\n" + ("\n".join(
             f"{g['when'][5:]} {g['symbol']} {'شراء' if g['d'] == 1 else 'بيع'}: {E.ST[g['status']]}" for g in closed[::-1][:8]) or "لسا ما في"))

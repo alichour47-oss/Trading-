@@ -1,5 +1,5 @@
 # Mika_INVESTING للموبايل (Termux). التشغيل: python mika_gui.py
-import csv, json, queue, shutil, ssl, textwrap, os, subprocess, threading, time, urllib.request, urllib.parse, xml.etree.ElementTree as ET
+import csv, http.client, json, queue, shutil, ssl, textwrap, os, subprocess, threading, time, urllib.request, urllib.parse, xml.etree.ElementTree as ET
 from datetime import datetime, date, timedelta
 from email.utils import parsedate_to_datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -42,6 +42,7 @@ def market_open(ts=None):
 
 # إشارات تجربة قديمة (24 الشهر) كانت تنشحن مع التطبيق وتبين كأنها صفقات جديدة: منمحيها
 SEEDS = {"GOLD:-1:1798116180", "GOLD:-1:1798122540", "NASDAQ:1:1798116300", "GOLD:-1:1798127220"}
+HUNT = os.path.join(HERE, "hunt.json")  # آخر فحص تلقائي للذكاء
 AIP = os.path.join(HERE, "ai_plan.json")  # آخر خطة للذكاء لكل سوق
 def real(signals):  # ومنمحي كمان أي إشارة انعملت والسوق مسكر
     return [s for s in signals if s.get("key") not in SEEDS and ("created" not in s or market_open(s["created"]))
@@ -99,8 +100,14 @@ def why(e):  # سبب الخطأ بالحرف
 
 def get(url):
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    with urllib.request.urlopen(req, timeout=15, context=SSL_CTX) as r:
-        return r.read()
+    for attempt in (1, 2, 3):  # انقطاع لحظي بالنت: منعيد قبل ما نقول خطأ
+        try:
+            with urllib.request.urlopen(req, timeout=15, context=SSL_CTX) as r:
+                return r.read()
+        except urllib.error.HTTPError: raise
+        except (OSError, http.client.HTTPException):
+            if attempt == 3: raise
+            time.sleep(attempt)
 
 def run(*cmd):
     try: subprocess.run(cmd, timeout=10)
@@ -170,6 +177,7 @@ def ai_signal(name, p):  # خطة الذكاء بشكل إشارة، حتى تن
              hit=0, rr=round(abs(tps[-1] - entry) / risk, 2), be=0, part=0, step=0, secured=False, peak=0, session="",
              status="open" if now_in else "pending", r=0, mfe=0, mae=0, note="", taken=False,
              created=p["created"], last=p["created"], ttl=14400, reason="تحليل الذكاء")
+    if p.get("confidence"): s["verdict"] = f"ثقة {p['confidence']}/10"
     if not now_in:
         s["cross"] = "up" if entry > p["price"] else "down"  # من وين لازم يجي السعر للدخول
     return s
