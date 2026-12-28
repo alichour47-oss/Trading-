@@ -163,6 +163,7 @@ def source(g): return SOURCE.get(g.get("grade"), "استراتيجيتك")
 
 class Mika(App):
     title, snd, mt, busy = "MIKA Trade", None, 0, None
+    born, pinged = 0, 0
     def build(s):
         Window.clearcolor = BG
         Window.softinput_mode = "below_target"
@@ -170,7 +171,7 @@ class Mika(App):
         def tab(name, title, w):
             x = Screen(name=name); x.add_widget(w); sm.add_widget(x); s.nav[name] = btn(title, lambda: s.go(name), font_size=sp(11)); nav.add_widget(s.nav[name])
         s.home, s.pos, s.journal = card(16), card(), card(12)
-        tab("home", "الرئيسية", box(scroll(s.home, s.pos, s.journal), tall("افتح الشارت", lambda: s.go("trade")), tall("حلّل بالذكاء", lambda: (s.go("trade"), s.analyze()), ACC), v=True))
+        tab("home", "الرئيسية", box(scroll(s.home, s.pos, s.journal), tall("جرّب الإشعار", s.test_note), tall("افتح الشارت", lambda: s.go("trade")), tall("حلّل بالذكاء", lambda: (s.go("trade"), s.analyze()), ACC), v=True))
         s.mk = {n: tall(n, lambda n=n: s.sym(n)) for n in E.SYMBOLS}
         s.src = card(11)
         tab("markets", "الأسواق", scroll(*s.mk.values(), s.src))
@@ -263,7 +264,31 @@ class Mika(App):
         c, d = s.chart, E.live.get("chart")
         if d and d[:2] == (E.view["sym"], E.view["tf"]) and not c.drag and d[2] is not c.bars:
             c.bars = d[2]; s.title_line(d[0], d[2]); s.refresh_plan(); c.draw()
+    def test_note(s):  # بيطلب من الخدمة (مش من الشاشة) تبعت إشعار: هيك منتأكد إنها هي شغّالة
+        open(E.PING, "w").close()
+        s.pinged = time.time()
+        s.service("start")  # إذا التلفون كان موقّفها منرجّعها
+        s.tick()
+    def watch(s):  # سطر حالة المراقبة بالرئيسية
+        beat, now = E.read_json(E.ALIVE), time.time()
+        if now - beat.get("ts", 0) < 60:
+            lines = ["المراقبة بالخلفية: شغّالة"]
+            if not beat.get("allowed", True): lines.append("الإشعارات مطفية! افتح إعدادات التلفون، التطبيقات، MIKA Trade، الإشعارات، وشغّلها كلها")
+            if beat.get("error"): lines.append(f"خطأ بالإشعارات: {beat['error']}")
+            if E.market_open() and not beat.get("status", "متصل").startswith("متصل"): lines.append(beat["status"][:160])
+        elif now - s.born < 25: lines = ["المراقبة بالخلفية: عم تشتغل..."]
+        else: lines = ["المراقبة بالخلفية مش عم ترد! سكّر التطبيق وافتحو من جديد"]
+        if E.market_open() and not E.session():
+            t = E.next_session()
+            lines.append(f"برّا أوقات الدخول، فطبيعي ما يوصلك إشعار صفقة.\nبتبلّش {DAYS[t.weekday()]} الساعة {t:%H:%M}")
+        if s.pinged:
+            if not os.path.exists(E.PING): lines.append("إشعار التجربة انبعت. إذا ما وصلك، في شي بالتلفون عم يمنعو")
+            elif now - s.pinged > 10: lines.append("الخدمة ما ردّت على التجربة")
+            else: lines.append("عم ابعت إشعار تجربة...")
+            if now - s.pinged > 60: s.pinged = 0
+        return "\n".join(lines)
     def on_start(s):
+        s.born = time.time()
         if platform == "android":
             from android.permissions import request_permissions
             request_permissions(["android.permission.POST_NOTIFICATIONS"], lambda *_: s.service("start"))
@@ -284,7 +309,7 @@ class Mika(App):
         checked = hunted.get("last", {})
         auto = "الذكاء بيحلّل لحالو بجلسات لندن ونيويورك" + "".join(f"\n{n} {checked[n][0]}: {checked[n][1]}" for n in E.SYMBOLS if n in checked)
         if hunted.get("error") and E.market_open() and E.session(): auto += f"\nآخر فحص ما مشي، رح يعيد لحالو: {hunted['error']}"
-        s.home.text = ar(f"{state}\n{ready}\n{auto}")
+        s.home.text = ar(f"{state}\n{s.watch()}\n{ready}\n{auto}")
         def price(g): return E.live["prices"].get(g["symbol"], {}).get("bid") or (quotes.get(g["symbol"]) or [None])[0]
         s.pos.text = ar("إشارات شغّالة\n" + ("\n\n".join(
             f"{g['symbol']} · {'شراء' if g['d'] == 1 else 'بيع'} · {source(g)}\nدخول {E.fmt(g['entry'])} | SL {E.fmt(g.get('stop', g['sl']))}\n"
@@ -353,5 +378,7 @@ class Mika(App):
     def on_pause(s):
         E.live["paused"] = True
         return True
-    def on_resume(s): E.live["paused"] = False
+    def on_resume(s):
+        E.live["paused"] = False
+        s.service("start")  # إذا التلفون وقّف المراقبة وإنت برّا، منرجّعها
 Mika().run()

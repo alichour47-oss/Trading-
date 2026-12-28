@@ -107,7 +107,7 @@ def market(sym, tfs=("5m", "15m", "1h")):
             b = E.candles(url, code, tf)
             if len(b) < 20: out[tf] = "بيانات ناقصة (أقل من 20 شمعة)"; continue
             c = [x["close"] for x in b]; d = [y - x for x, y in zip(c[-15:-1], c[-14:])]
-            out[tf] = dict(candles_ohlc=[[x["open"], x["high"], x["low"], x["close"]] for x in b[-40:]], ema20=E.fmt(E.ema(c, 20)[-1]), ema50=E.fmt(E.ema(c, 50)[-1]), high=max(x["high"] for x in b[-50:]), low=min(x["low"] for x in b[-50:]),
+            out[tf] = dict(candles_ohlc=[[E.fmt(x[k]) for k in ("open", "high", "low", "close")] for x in b[-40:]], ema20=E.fmt(E.ema(c, 20)[-1]), ema50=E.fmt(E.ema(c, 50)[-1]), high=max(x["high"] for x in b[-50:]), low=min(x["low"] for x in b[-50:]),
                            rsi=round(100 * sum(x for x in d if x > 0) / (sum(map(abs, d)) or 1)))
         except Exception as ex: out[tf] = f"تعذّر جلب البيانات: {ex}"
     return out
@@ -129,7 +129,7 @@ def finish_plan(text, sym, price, open_, auto=False):
     return f"{show_plan(p)}\n\n{why}", plan if p["decision"] != "wait" else None
 RULES = """حلّل متل متداول SMC خبير: اتجاه 1h، سحب السيولة، كسر الهيكل، FVG، وشمعة التأكيد.
 دوّر عالفخاخ: كسر كاذب، دخول قبل التأكيد، مقاومة أو دعم قريب بيوقّف السعر، خبر قوي قريب."""
-def run(task, sym=None, plan=False, model=None, auto=False):
+def run(task, sym=None, plan=False, model=None, auto=False, also=()):
     """{"ok", "text", "plan"}: ok=False يعني ما في تحليل (نص الخطأ بـ text)."""
     c = load(CFG, {})
     fail = lambda t: {"ok": False, "text": t, "plan": None}
@@ -144,6 +144,9 @@ def run(task, sym=None, plan=False, model=None, auto=False):
         old = [[s.get(k) for k in ("symbol", "side", "session", "status", "r", "mfe")] for s in E.load_signals()[-30:]]
         past = open(MEM, encoding="utf-8").read()[-2000:] if os.path.exists(MEM) else ""
         data, open_ = market(sym), E.market_open()
+        extra = {x: market(x) for x in also if x != sym}
+        more = lambda small: "".join(f"\nبيانات {x} (نفس الترتيب): {trim(d, 16) if small else d}" for x, d in extra.items())
+        name = " و ".join([sym, *extra])
         if open_: open_ = E.tradable(E.quotes().get(sym))  # الموقع نفسه: هالرمز فاتح هلق؟
         bars = E.cache.get((E.SYMBOLS[sym][1], "5m"))
         price = bars[-1]["close"] if bars else None
@@ -167,8 +170,8 @@ analysis: بالعربي، سطر لكل بند: الاتجاه (1h ثم 15m ث�
 {RULES}
 {how}
 المطلوب: {task}
-السوق {sym}{"" if open_ else " (مسكر هلق: ما تعطي قرار دخول، بس تحضير للفتحة)"}
-بيانات السوق (كل شمعة [فتح، أعلى، أدنى، إغلاق]): {trim(data, 24) if small else data}
+السوق {name}{"" if open_ else " (مسكر هلق: ما تعطي قرار دخول، بس تحضير للفتحة)"}
+بيانات {sym} (كل شمعة [فتح، أعلى، أدنى، إغلاق]): {trim(data, 16 if extra else 24) if small else data}{more(small)}
 أخبار: {news[:6] if small else news}
 أحداث قوية خلال 24 ساعة: {cal[:6] if small else cal}
 إشارات سابقة: {old[-8:] if small else old}
@@ -179,7 +182,7 @@ analysis: بالعربي، سطر لكل بند: الاتجاه (1h ثم 15m ث�
         wanted = model or c.get("model") or MODELS[0]
         if used != wanted and keys(c, provider(wanted)):
             a += f"\n(جاوب {SHORT.get(used, used)} لأنو {SHORT.get(wanted, wanted)} مزدحم أو خالصة حصته)"
-        with open(MEM, "a", encoding="utf-8") as f: f.write(f"\n## {E.datetime.now():%F %R} {sym}\n{a}\n")
+        with open(MEM, "a", encoding="utf-8") as f: f.write(f"\n## {E.datetime.now(E.TZ):%F %R} {name}\n{a}\n")
         return {"ok": True, "text": a, "plan": saved}
     except AIError as ex: return fail(str(ex))
     except Exception as ex: return fail(f"خطأ بالتحليل: {E.why(ex)}")

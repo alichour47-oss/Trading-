@@ -43,6 +43,8 @@ def market_open(ts=None):
 # إشارات تجربة قديمة (24 الشهر) كانت تنشحن مع التطبيق وتبين كأنها صفقات جديدة: منمحيها
 SEEDS = {"GOLD:-1:1798116180", "GOLD:-1:1798122540", "NASDAQ:1:1798116300", "GOLD:-1:1798127220"}
 HUNT = os.path.join(HERE, "hunt.json")  # آخر فحص تلقائي للذكاء
+ALIVE = os.path.join(HERE, "alive.json")  # نبضة الخدمة يلي بالخلفية
+PING = os.path.join(HERE, "test_note")  # طلب إشعار تجربة من التطبيق
 AIP = os.path.join(HERE, "ai_plan.json")  # آخر خطة للذكاء لكل سوق
 def real(signals):  # ومنمحي كمان أي إشارة انعملت والسوق مسكر
     return [s for s in signals if s.get("key") not in SEEDS and ("created" not in s or market_open(s["created"]))
@@ -156,8 +158,8 @@ def near(cur):
     return any(e["impact"] == "High" and e["country"] in cur and abs(e["ts"] - time.time()) < 1800
                for e in live["calendar"])
 
-def session():
-    t = datetime.fromtimestamp(time.time() + OFF[0], NY)
+def session(ts=None):
+    t = datetime.fromtimestamp(ts or time.time() + OFF[0], NY)
     m = t.hour * 60 + t.minute
     if t.weekday() < 5 and 120 <= m < 300: return "London"
     if t.weekday() < 5 and 420 <= m < 660: return "New York"
@@ -165,6 +167,11 @@ def session():
 def next_open():
     t = int((time.time() + OFF[0]) // 3600 + 1) * 3600
     while not market_open(t): t += 3600
+    return datetime.fromtimestamp(t, TZ)
+
+def next_session():  # أول وقت جاي بتقدر تدخل فيه الاستراتيجيات (بتوقيت بيروت)
+    t = int((time.time() + OFF[0]) // 3600 + 1) * 3600
+    while not (session(t) and market_open(t)): t += 3600
     return datetime.fromtimestamp(t, TZ)
 
 def ai_signal(name, p):  # خطة الذكاء بشكل إشارة، حتى تنتابع وتنرسم متل غيرها

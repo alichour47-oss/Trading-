@@ -1,4 +1,4 @@
-import json, os, threading, time, certifi
+import json, os, re, threading, time, certifi
 os.environ["SSL_CERT_FILE"] = certifi.where()
 import engine as E, ai, learn
 from jnius import autoclass as J
@@ -26,9 +26,12 @@ def notify(text, title, nid=None, pct=None):
         b.setStyle(J("android.app.Notification$BigTextStyle")().bigText(Str(text))); b.setAutoCancel(True)
     else:
         b.setProgress(100, pct, False); b.setOngoing(True); b.setOnlyAlertOnce(True)
-    NM.notify(nid or int(time.time() * 10) % 1000000 + 200000, b.build())
+    try: NM.notify(nid or int(time.time() * 10) % 1000000 + 200000, b.build())
+    except Exception as ex:  # ما منوقّع الخيط، والسبب بيبين بالتطبيق
+        E.live["notify_error"] = E.why(ex)[:120]
+        print("notify:", ex)
 def opinion(q, title):
-    r = ai.run(q, model=ai.LITE)
+    r = ai.run(q, sym="GOLD", model=ai.LITE, also=("NASDAQ",))
     if r["ok"]: notify(r["text"], title)  # الأخطاء ما بتنبعت كإشعار
 def vet(s):  # رأي الذكاء بإشارة الاستراتيجية: بينكتب عليها وبيوصلك إشعار
     try: label, reason = ai.vet(s)
@@ -63,7 +66,8 @@ def live():
 def news():
     seen, last_ai = None, 0
     while True:
-        titles = [n["title"] for n in E.live["news"]]
+        # أخبار أسهم الشركات (NASDAQ: XYZ) مش أخبار الذهب ولا المؤشر
+        titles = [n["title"] for n in E.live["news"] if not re.search(r"\b(NASDAQ|NYSE|TSX|ASX|OTC)\s*:", n["title"])]
         if titles:
             fresh = [x for x in titles if seen is not None and x not in seen and any(k in x.lower() for k in KEYS)]
             seen = (seen or set()) | set(titles)
@@ -117,6 +121,27 @@ def hunter():
         try: hunt(st, retry)
         except Exception as ex: print("hunt:", ex)
         time.sleep(20)
+def heart():  # نبضة للتطبيق كل 15 ثانية، وإشعار التجربة لما ينطلب
+    beat = 0
+    while True:
+        try:
+            if os.path.exists(E.PING):
+                os.remove(E.PING)
+                notify("إذا شايف هالإشعار، التنبيهات شغّالة تمام", "تجربة MIKA Trade")
+                beat = 0
+            if time.time() - beat >= 15:
+                allowed = True
+                try:
+                    ch = NM.getNotificationChannel("signals2")
+                    allowed = bool(NM.areNotificationsEnabled()) and (ch is None or ch.getImportance() > 0)
+                except Exception as ex: print("notify check:", ex)
+                tmp = E.ALIVE + ".tmp"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump({"ts": time.time(), "allowed": allowed, "status": E.live.get("status", ""), "error": E.live.get("notify_error", "")}, f, ensure_ascii=False)
+                os.replace(tmp, E.ALIVE)
+                beat = time.time()
+        except Exception as ex: print("heart:", ex)
+        time.sleep(2)
 def keeper():
     last, n = "", 0
     while True:
@@ -134,5 +159,5 @@ if __name__ == "__main__":
         wake.acquire()
     except Exception as ex: print("wakelock:", ex)
     learn.tune()
-    for fn in (E.news_loop, news, live, keeper, hunter): threading.Thread(target=fn, daemon=True).start()
+    for fn in (E.news_loop, news, live, keeper, hunter, heart): threading.Thread(target=fn, daemon=True).start()
     E.worker()
