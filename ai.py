@@ -1,5 +1,5 @@
 import json, os, urllib.error, engine as E
-CFG, MEM = os.path.join(E.HERE, "settings.json"), os.path.join(E.HERE, "memory.md")
+CFG, MEM = os.path.join(E.HERE, "settings.json"), os.path.join(E.HERE, "memory_bq.md")
 def load(p, d):
     try:
         with open(p, encoding="utf-8") as f: return json.load(f)
@@ -54,7 +54,7 @@ def finish_plan(text, sym, price, open_):  # بيحوّل رد الذكاء لخ
     if not open_: return f"السوق مسكر هلق: تحليل تحضيري بلا دخول\n\n{why}"
     if p is None: return f"أرقام الذكاء مش منطقية، ما رسمتها. جرّب حلّل كمان مرة\n\n{why}"
     now = int((E.time.time() + E.OFF[0]) // 60 * 60)
-    save_plan(sym, dict(p, id=f"{sym}:AI:{E.time.time():.0f}", price=price, created=now))
+    save_plan(sym, dict(p, src=E.SOURCE_ID, id=f"{sym}:AI:{E.time.time():.0f}", price=price, created=now))
     return f"{show_plan(p)}\n\n{why}"
 def ask(task, sym=None, plan=False):
     c = load(CFG, {})
@@ -70,6 +70,7 @@ def ask(task, sym=None, plan=False):
         old = [[s.get(k) for k in ("symbol", "side", "session", "status", "r", "mfe")] for s in E.load_signals()[-30:]]
         past = open(MEM, encoding="utf-8").read()[-2000:] if os.path.exists(MEM) else ""
         data, open_ = market(sym), E.market_open()
+        if open_: open_ = E.tradable(E.quotes().get(sym))  # الموقع نفسه: هالرمز فاتح هلق؟
         bars = E.cache.get((E.SYMBOLS[sym][1], "5m"))
         price = bars[-1]["close"] if bars else None
         if plan and price is None: return "ما قدرت أجيب أسعار السوق، تأكد من النت وجرّب كمان مرة"

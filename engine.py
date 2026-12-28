@@ -1,6 +1,7 @@
 # Mika_INVESTING للموبايل (Termux). التشغيل: python mika_gui.py
 import csv, json, queue, shutil, ssl, textwrap, os, subprocess, threading, time, urllib.request, urllib.parse, xml.etree.ElementTree as ET
 from datetime import datetime, date, timedelta
+from email.utils import parsedate_to_datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from zoneinfo import ZoneInfo
 
@@ -13,9 +14,11 @@ PLANS = {
     "جيدة": dict(rr=2.0, be=1.0, part=0.5, step=0.5, ttl=1.0, risk="0.5%"),
     "سريعة": dict(rr=1.2, be=0.7, part=0.0, step=0.0, ttl=0.5, risk="0.25%"),
 }
-FUT, SPOT = "https://fapi.binance.com/fapi/v1/klines", "https://api.binance.com/api/v3/klines"
-SYMBOLS = {"GOLD": (FUT, "XAUUSDT", ["USD"]), "NASDAQ": (FUT, "QQQUSDT", ["USD"]),
-           "EURUSD": (SPOT, "EURUSDT", ["EUR", "USD"])}
+# أسعار biquote.io (من MT5): دهب سبوت وUSTEC (ناسداك 100) وEURUSD، بلا مفتاح
+BQ = "https://biquote.io/api"
+SYMBOLS = {"GOLD": (BQ, "XAUUSD", ["USD"]), "NASDAQ": (BQ, "USTEC", ["USD"]),
+           "EURUSD": (BQ, "EURUSD", ["EUR", "USD"])}
+SOURCE_ID = "bq"  # بينكتب على كل إشارة: أسعار المصادر القديمة ما بتنقاس على الجديد
 CALENDAR = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
 FEEDS = ["https://news.google.com/rss/search?q=gold+price+OR+nasdaq&hl=en-US&gl=US&ceid=US:en", "https://www.fxstreet.com/rss/news", "https://www.cnbc.com/id/100003114/device/rss/rss.html"]
 SRC = os.path.dirname(os.path.abspath(__file__))
@@ -41,7 +44,8 @@ def market_open(ts=None):
 SEEDS = {"GOLD:-1:1798116180", "GOLD:-1:1798122540", "NASDAQ:1:1798116300", "GOLD:-1:1798127220"}
 AIP = os.path.join(HERE, "ai_plan.json")  # آخر خطة للذكاء لكل سوق
 def real(signals):  # ومنمحي كمان أي إشارة انعملت والسوق مسكر
-    return [s for s in signals if s.get("key") not in SEEDS and ("created" not in s or market_open(s["created"]))]
+    return [s for s in signals if s.get("key") not in SEEDS and ("created" not in s or market_open(s["created"]))
+            and (s.get("status") not in ("pending", "open") or s.get("src") == SOURCE_ID)]
 def read_json(path):
     try:
         with open(path, encoding="utf-8") as f: return json.load(f)
@@ -51,6 +55,7 @@ if os.path.exists(DB):
     with open(DB, encoding="utf-8") as f:
         db.update(json.load(f))
     db["signals"] = real(db["signals"])
+    db["scale"] = {}  # معايرة كانت لأسعار المصدر القديم
 live = {"prices": {}, "candles": {}, "calendar": [], "news": [], "status": "عم يبلّش..."}
 
 def save():
@@ -160,7 +165,7 @@ def ai_signal(name, p):  # خطة الذكاء بشكل إشارة، حتى تن
     entry, sl, tps = p["entry"], p["sl"], p["tps"]
     risk = abs(entry - sl)
     now_in = abs(p["price"] - entry) <= 0.1 * risk
-    s = dict(key=p["id"], when=datetime.fromtimestamp(p["created"], TZ).strftime("%Y-%m-%d %H:%M"), symbol=name, d=d,
+    s = dict(key=p["id"], src=SOURCE_ID, when=datetime.fromtimestamp(p["created"], TZ).strftime("%Y-%m-%d %H:%M"), symbol=name, d=d,
              side="شراء BUY" if d == 1 else "بيع SELL", grade="AI", entry=entry, sl=sl, stop=sl, tp=tps[-1], tps=tps,
              hit=0, rr=round(abs(tps[-1] - entry) / risk, 2), be=0, part=0, step=0, secured=False, peak=0, session="",
              status="open" if now_in else "pending", r=0, mfe=0, mae=0, note="", taken=False,
@@ -171,7 +176,7 @@ def ai_signal(name, p):  # خطة الذكاء بشكل إشارة، حتى تن
 
 def ingest_ai():  # خطط الذكاء المكتوبة: منتابعها، وأحدث وحدة بتحل محل القديمة
     for name, p in read_json(AIP).items():
-        if any(s["key"] == p["id"] for s in db["signals"]) or time.time() + OFF[0] - p["created"] > 14400:
+        if p.get("src") != SOURCE_ID or any(s["key"] == p["id"] for s in db["signals"]) or time.time() + OFF[0] - p["created"] > 14400:
             continue
         mine = [s for s in db["signals"] if s.get("grade") == "AI" and s["symbol"] == name and s["status"] in ("pending", "open")]
         with lock:
@@ -190,7 +195,7 @@ def targets(s):  # أهداف أي إشارة بالترتيب
 def shown_plan(sym):  # للشاشة: أحدث إشارة شغّالة، أو يلي خلصت من أقل من ساعتين
     sigs = [s for s in load_signals() if s["symbol"] == sym]
     p = read_json(AIP).get(sym)
-    if p and not any(s["key"] == p["id"] for s in sigs):  # لسا الخدمة ما استلمتها
+    if p and p.get("src") == SOURCE_ID and not any(s["key"] == p["id"] for s in sigs):  # لسا الخدمة ما استلمتها
         sigs = [s for s in sigs if not (s.get("grade") == "AI" and s["status"] == "pending")]
         if p["decision"] != "wait" and time.time() - p["created"] < 14400:
             sigs.append(ai_signal(sym, p))
@@ -396,10 +401,38 @@ def track(s, cur, bars):
         if not new:
             secure(s, d, risk)  # الوقف الجديد بينحسب من الشمعة الجاية
 
-def klines(url, sym, tf, **kw):
-    q = urllib.parse.urlencode(dict(symbol=sym, interval=tf, **kw))
-    return [dict(time=k[0] // 1000, open=float(k[1]), high=float(k[2]), low=float(k[3]),
-                 close=float(k[4]), end=k[6] / 1000) for k in json.loads(get(f"{url}?{q}"))]
+def klines(url, sym, tf, limit=500, since=0):
+    q = urllib.parse.urlencode(dict(interval=tf, limit=limit))
+    out = []
+    for b in json.loads(get(f"{url}/{sym}/ohlc?{q}"))["bars"]:
+        t = int(datetime.fromisoformat(b["openTime"].replace("Z", "+00:00")).timestamp())
+        if t >= since:
+            out.append(dict(time=t, open=float(b["open"]), high=float(b["high"]), low=float(b["low"]),
+                            close=float(b["close"]), end=t + SECS[tf] - 0.001))
+    return sorted(out, key=lambda b: b["time"])  # الموقع بيرجع الأحدث أولاً
+
+def quotes():
+    """آخر سعر لكل سوق بطلب واحد: {"GOLD": {"mid", "marketState", "stale", ...}}"""
+    q = "&".join(f"symbols={sym}" for _, sym, _ in SYMBOLS.values())
+    data = json.loads(get(f"{BQ}/latest?{q}"))
+    if isinstance(data, list): data = {x["symbol"]: x for x in data}
+    got = {name: data[sym] for name, (_, sym, _) in SYMBOLS.items() if sym in data}
+    if not got: raise ValueError("رد غير متوقع من موقع الأسعار")
+    return got
+
+def tradable(q):  # الموقع نفسه بيقول إذا سوق هالرمز فاتح والسعر طازة
+    return bool(q) and q.get("marketState") == "open" and not q.get("stale")
+
+def missed_bars(url, sym, since):
+    """الشمعات من آخر متابعة. الموقع بيحفظ 300 شمعة دقيقة، فإذا الانقطاع أطول مناخد فريم أكبر."""
+    gap = time.time() + OFF[0] - since
+    tf = "1m" if gap < 17000 else "5m" if gap < 80000 else "15m"
+    return klines(url, sym, tf, limit=min(int(gap // SECS[tf]) + 3, 1000), since=since)
+
+def sync_clock():  # فرق ساعة التلفون من ترويسة Date
+    req = urllib.request.Request(f"{BQ}/latest?symbols=XAUUSD", headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=15, context=SSL_CTX) as r:
+        OFF[0] = parsedate_to_datetime(r.headers["Date"]).timestamp() - time.time()
 
 cache = {}
 def candles(url, sym, tf):  # أول مرة 200 شمعة، بعدين بس الجديد (توفير إنترنت)
@@ -437,7 +470,7 @@ def open_candle_scan(name, url, sym, cur):
         return False
     f = lambda v: px_(name, v)
     side = "شراء BUY" if d == 1 else "بيع SELL"
-    s = dict(key=key, when=datetime.now(TZ).strftime("%Y-%m-%d %H:%M"), symbol=name, d=d, side=side, grade="شمعة 9:30",
+    s = dict(key=key, src=SOURCE_ID, when=datetime.now(TZ).strftime("%Y-%m-%d %H:%M"), symbol=name, d=d, side=side, grade="شمعة 9:30",
              entry=entry, sl=sl, stop=sl, tp=round(entry + 3 * risk * d, 5), rr=3.0, be=0, part=0, step=0,
              secured=False, peak=0, session="New York", status="open", r=0, mfe=0, mae=0, note="", taken=False,
              created=int(now), last=hit["time"], ttl=0,
@@ -454,7 +487,11 @@ def scan_once():
         return
     ingest_ai()
     ses, errors = session(), []
+    ticks = quotes()
     for name, (url, sym, cur) in SYMBOLS.items():
+        if not tradable(ticks.get(name)):
+            errors.append(f"{name}: السوق مسكر أو السعر واقف")
+            continue
         try:
             tf, htf, ttl = STRAT[name]
             m5, h1 = candles(url, sym, tf), candles(url, sym, htf)
@@ -463,7 +500,7 @@ def scan_once():
             live["candles"][name] = [[b["open"], b["high"], b["low"], b["close"]] for b in m5[-60:]]
             active = [s for s in db["signals"] if s["symbol"] == name and s["status"] in ("pending", "open")]
             for s in active:
-                bars = klines(url, sym, "1m", startTime=(s["last"] + 60) * 1000, limit=1000)
+                bars = missed_bars(url, sym, s["last"] + 60)
                 with lock:
                     track(s, cur, [b for b in bars if b["end"] < time.time() + OFF[0]])
             if open_candle_scan(name, url, sym, cur) or any(s.get("grade") != "AI" for s in active) or not ses or near(cur):
@@ -485,7 +522,7 @@ def scan_once():
             plan = plan_trade(entry, sl, d, score, room)
             grade, info = plan["grade"], PLANS[plan["grade"]]
             life = int(ttl * info["ttl"])
-            s = dict(plan, key=key, when=datetime.now(TZ).strftime("%Y-%m-%d %H:%M"), symbol=name, d=d, side=side,
+            s = dict(plan, key=key, src=SOURCE_ID, when=datetime.now(TZ).strftime("%Y-%m-%d %H:%M"), symbol=name, d=d, side=side,
                      entry=entry, sl=sl, session=ses, status="pending", r=0, mfe=0, mae=0, note="",
                      taken=False, created=now, last=now, ttl=life,
                      reason=f"اتجاه {htf} {'صاعد' if d == 1 else 'هابط'}، سحب سيولة عند {f(pool)}، كسر هيكل عند {f(level)}، دخول بنص الـFVG")
@@ -558,6 +595,8 @@ def trend(bars):  # هيكل السوق + متوسط 50 لازم يتفقوا
 
 def feed():  # سعر الشارت كل ثانية
     while True:
+        if live.get("paused"):  # التطبيق بالخلفية: ما منصرف نت عالشاشة
+            time.sleep(1); continue
         try:
             n, tf = view["sym"], view["tf"]
             url, sym, _ = SYMBOLS[n]
@@ -572,7 +611,7 @@ def feed():  # سعر الشارت كل ثانية
 
 def worker():
     try:
-        OFF[0] = json.loads(get("https://fapi.binance.com/fapi/v1/time"))["serverTime"] / 1000 - time.time()
+        sync_clock()
     except Exception as e:
         print(e)
     while True:

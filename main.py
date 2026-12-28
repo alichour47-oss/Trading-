@@ -140,13 +140,22 @@ class Chart(Widget):
         if s.sel is not None and s.sel < len(s.my()): s.my().pop(s.sel); s.sel = None; s.keep()
     def zoom(s, k): s.n = max(20, min(200, int(s.n * k))); s.draw()
 
-def prices():
+def prices():  # سعر كل الأسواق كل ثانية، بطلب واحد
     while True:
-        for n, (url, code, _) in list(E.SYMBOLS.items()):
-            try:
-                b = E.klines(url, code, "1d", limit=1)[-1]; quotes[n] = (b["close"], 100 * (b["close"] / b["open"] - 1)); E.live["net_error"] = ""
-            except Exception as ex: quotes[n] = None; E.live["net_error"] = E.why(ex)
-        time.sleep(15)
+        if E.live.get("paused"):
+            time.sleep(1); continue
+        try:
+            got = E.quotes()
+            for n in E.SYMBOLS:
+                q = got.get(n)
+                quotes[n] = (q["mid"], q.get("dayDiffPercent") or 0) if q else None
+                if q: E.live["prices"][n] = {"bid": q["mid"]}
+            E.live["closed"] = [n for n in E.SYMBOLS if not E.tradable(got.get(n))]
+            E.live["net_error"] = ""
+        except Exception as ex:
+            for n in E.SYMBOLS: quotes[n] = None
+            E.live["net_error"] = E.why(ex)
+        time.sleep(1)
 
 SOURCE = {"AI": "الذكاء", "شمعة 9:30": "شمعة 9:30"}
 DAYS = "الإثنين الثلاثاء الأربعاء الخميس الجمعة السبت الأحد".split()
@@ -252,7 +261,7 @@ class Mika(App):
             from android.permissions import request_permissions
             request_permissions(["android.permission.POST_NOTIFICATIONS"], lambda *_: s.service("start"))
         for fn in (E.feed, E.news_loop, prices): threading.Thread(target=fn, daemon=True).start()
-        Clock.schedule_interval(s.tick, 2)
+        Clock.schedule_interval(s.tick, 1)
         Clock.schedule_interval(s.chart_tick, .4)
     def tick(s, *_):
         sig = E.load_signals()
@@ -280,7 +289,8 @@ class Mika(App):
         for n, b in s.mk.items():
             q = quotes.get(n); b.text = ar(f"{n}    {E.fmt(q[0])}    {q[1]:+.2f}%" if q else f"{n}    غير متوفر"); b.color = (UP if q[1] >= 0 else DN) if q else (1, 1, 1, .5)
         err = E.live.get("net_error")
-        s.src.text = ar("المصدر: Binance (الذهب وناسداك عقود مشتقة)" + (f"\nسبب الخطأ: {err}" if err else ""))
+        shut = E.live.get("closed") if E.market_open() else None
+        s.src.text = ar("المصدر: biquote (أسعار MT5): XAUUSD و USTEC و EURUSD" + (f"\nمسكر أو واقف هلق: {' '.join(shut)}" if shut else "") + (f"\nسبب الخطأ: {err}" if err else ""))
         c = s.chart
         s.chart_tick(); s.refresh_plan()
         if not c.drag: c.draw()
@@ -329,5 +339,8 @@ class Mika(App):
             S, act = autoclass("org.mika.mika.ServiceMonitor"), autoclass("org.kivy.android.PythonActivity").mActivity
             S.start(act, "") if op == "start" else S.stop(act)
     def quit_all(s): s.hush(); s.service("stop"); s.stop()
-    def on_pause(s): return True
+    def on_pause(s):
+        E.live["paused"] = True
+        return True
+    def on_resume(s): E.live["paused"] = False
 Mika().run()
